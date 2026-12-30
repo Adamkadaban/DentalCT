@@ -272,9 +272,8 @@ test("a crown inside a filling joins it, one beside it doesn't", () => {
 });
 
 test("X-rays are brought to the scale and contrast the model learned", () => {
-  assert.equal(readingPlan(846, 662).factor, 1400 / 846); assert.equal(readingPlan(846, 662).panoramic, false);
-  const wide = readingPlan(2944, 1488); assert.ok(wide.panoramic && wide.area[0] > 300 && wide.area[3] < 1300);
-  assert.equal(readingPlan(1400, 700).panoramic, false, "a long bitewing film isn't a panoramic"); assert.equal(readingPlan(1400, 700, true).panoramic, true);
+  assert.equal(readingPlan(846, 662).factor, 1400 / 846); 
+  const wide = readingPlan(2944, 1488, true); assert.ok(wide.factor === 3480 / 2944 && wide.area[0] > 300 && wide.area[3] < 1300);
   const checks = Uint8Array.from({ length: 64 }, (_, p) => ((p % 8) + (p >> 3)) % 2 ? 200 : 0), small = preshrink(checks, 8, 8, 0.25);
   assert.deepEqual([small.width, small.height, small.scale], [2, 2, 4]); assert.ok(small.image.every((v) => v === 100), "fine noise averages out"); assert.equal(preshrink(checks, 8, 8, 0.8).image, checks);
   const image = Float32Array.from({ length: 1000 }, (_, i) => i < 200 ? 0 : 1000 + i); // black surround, then a ramp

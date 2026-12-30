@@ -85,12 +85,36 @@ export function normalise(gray) {
 
 // The model reads small films at 1400 px across and panoramics at 3480 (WIDTH and PANORAMIC_WIDTH in
 // tools/xray/data.py). Of a panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
-export function readingPlan(width, height, panoramic = looksPanoramic(width, height)) {
+export function readingPlan(width, height, panoramic) {
   if (panoramic) return { panoramic, factor: 3480 / width, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
   return { panoramic, factor: 1400 / Math.max(width, height), area: [0, 0, width, height] };
 }
-// Long bitewing films are just as wide as panoramics but have far fewer pixels. The page lets people correct this.
-export const looksPanoramic = (width, height) => width / height > 1.6 && width >= 2000;
+// Panoramic or small film, from what is in the picture: screenshots and crops come in any shape.
+// image: normalised gray. weights: kind.bin, trained by tools/xray/kind.py.
+const KW = 64, KH = 48;
+export function kindInput(image, width, height) {
+  const out = new Float32Array(KW * KH), edge = (n, i, size) => Math.floor(i * size / n); let sum = 0, square = 0;
+  for (let y = 0, p = 0; y < KH; y++) for (let x = 0; x < KW; x++, p++) {
+    const x0 = edge(KW, x, width), x1 = edge(KW, x + 1, width), y0 = edge(KH, y, height), y1 = edge(KH, y + 1, height); let total = 0;
+    for (let b = y0; b < y1; b++) for (let a = x0; a < x1; a++) total += image[b * width + a];
+    out[p] = total / ((x1 - x0) * (y1 - y0)); sum += out[p]; square += out[p] ** 2;
+  }
+  const mean = sum / out.length, spread = Math.sqrt(Math.max(0, square / out.length - mean ** 2)) + 1e-3; return out.map((v) => (v - mean) / spread);
+}
+export function looksPanoramic(image, width, height, weights) {
+  let at = 0, map = kindInput(image, width, height), w = KW, h = KH, from = 1;
+  for (const to of [12, 24, 32, 48]) {
+    const kernel = weights.subarray(at, at += to * from * 9), bias = weights.subarray(at, at += to), W = w >> 1, H = h >> 1, next = new Float32Array(to * W * H);
+    for (let c = 0; c < to; c++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let v = bias[c]; for (let k = 0; k < from; k++) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const a = 2 * x + i - 1, b = 2 * y + j - 1; if (a >= 0 && b >= 0 && a < w && b < h) v += kernel[((c * from + k) * 3 + j) * 3 + i] * map[(k * h + b) * w + a]; }
+      next[(c * H + y) * W + x] = Math.max(0, v);
+    }
+    map = next; w = W; h = H; from = to;
+  }
+  const n = w * h; let score = weights[at + 2 * from];
+  for (let c = 0; c < from; c++) { let sum = 0, top = 0; for (let p = c * n; p < (c + 1) * n; p++) { sum += map[p]; top = Math.max(top, map[p]); } score += weights[at + c] * sum / n + weights[at + from + c] * top; }
+  return score > 0;
+}
 
 // Halves an image by averaging 2x2 blocks until `factor` is above one half, so that shrinking a
 // large scan averages its noise away instead of sampling it.

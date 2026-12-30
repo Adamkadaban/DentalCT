@@ -1,8 +1,8 @@
 // Runs the X-ray model on this device. In: {image: Uint8Array (normalised gray), width, height,
 // factor, area, panoramic}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
-import { preshrink, settle, regions, absorb } from "./image.mjs?v=20261230h";
-import { shapeOf } from "./shape.mjs?v=20261230h";
-import { MODEL } from "./model.mjs?v=20261230h";
+import { preshrink, settle, regions, absorb } from "./image.mjs?v=20261230i";
+import { shapeOf } from "./shape.mjs?v=20261230i";
+import { MODEL } from "./model.mjs?v=20261230i";
 const CACHE = "dentalct-models-v1", ready = new Map();
 
 async function modelBytes(model) {
@@ -18,7 +18,7 @@ async function modelBytes(model) {
 }
 async function start(model, gpu) {
   const TILE = model.tile;
-  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230h");
+  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230i");
   ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href; ort.env.logLevel = "error";
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 2)) : 1;
   const bytes = new Uint8Array(await modelBytes(model));

@@ -1,7 +1,7 @@
 // Tooth chart drawn from the scan itself: every tooth's own cheek-side outline, laid out in two
 // rows the way a dentist faces the patient (patient's right on the left).
-import { silhouette } from "./measure.mjs?v=20261230h";
-import { outline } from "./view2d.mjs?v=20261230h";
+import { silhouette } from "./measure.mjs?v=20261230i";
+import { outline } from "./view2d.mjs?v=20261230i";
 
 const NS = "http://www.w3.org/2000/svg";
 const make = (name, attributes = {}) => { const e = document.createElementNS(NS, name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };

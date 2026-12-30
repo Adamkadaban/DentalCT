@@ -220,8 +220,8 @@ def score_kinds(model, films, kinds, settings, keep=None):
 
 
 # Lowest score and smallest size shown, chosen on --split val. web/xray/model.mjs uses the same ones.
-SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.4, 200), "cavity": (0.25, 50)}
-PANORAMIC = {"cavity": 0.5}  # stricter scores where panoramics need them
+SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.25, 50)}
+PANORAMIC = {"cavity": 0.5, "lesion": 0.4}  # stricter scores where panoramics need them
 
 
 def main():
