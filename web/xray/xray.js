@@ -1,7 +1,7 @@
-import { View2D, outline } from "../view2d.mjs?v=20261230e";
-import { decodeTiff, decodeBitmap, normalise, readingPlan } from "./image.mjs?v=20261230e";
-import { MODEL } from "./model.mjs?v=20261230e";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230e";
+import { View2D, outline } from "../view2d.mjs?v=20261230f";
+import { decodeTiff, decodeBitmap, normalise, readingPlan } from "./image.mjs?v=20261230f";
+import { MODEL } from "./model.mjs?v=20261230f";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230f";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -41,7 +41,8 @@ const view = new View2D($("#image"), {
     });
     shown(film).forEach((f, i) => {
       const on = f === S.picked || f === S.hovered, words = toCheck(f) ? `${i + 1}` : on ? KINDS[f.kind].one : ""; if (!words) return;
-      const [x, y] = view.toScreen(f.box[2], f.box[1]); view.text(context, words, x + 4, y - 4, { color: on ? "#fff" : KINDS[f.kind].color, font: "700 13px system-ui, sans-serif" });
+      const [x, y] = view.toScreen(f.box[2], f.box[1]), [left, bottom] = view.toScreen(f.box[0], f.box[3]), [w, h] = view.size; if (left > w || x < 0 || y > h || bottom < 0) return; // zoomed past it
+      view.text(context, words, x + 4, y - 4, { color: on ? "#fff" : KINDS[f.kind].color, font: "700 13px system-ui, sans-serif" });
     });
   },
 });
@@ -59,7 +60,7 @@ function shape(film, f) {
   const map = film.maps[f.kind], [x0, y0, x1, y1] = f.box, w = x1 - x0, h = y1 - y0, part = new Float32Array(w * h);
   for (const p of f.pixels) part[(Math.floor(p / film.width) - y0) * w + p % film.width - x0] = map[p];
   const level = Math.max(MODEL.low * 255, f.peak * 255 * KINDS[f.kind].edge);
-  if (!toCheck(f)) for (let n = Math.round(1.5 / film.plan.factor ** 2) + 1; n > 0; n--) soften(part, w, h); // metal has clean edges; the map doesn't
+  for (let n = Math.round((toCheck(f) ? 5 : 1.5) / film.plan.factor ** 2) + 1; n > 0; n--) soften(part, w, h); // real edges are smooth; the map's aren't
   const path = outline(part, w, h, level, x0 + 0.5, y0 + 0.5);
   let [a, b, c, d] = [x1, y1, x0, y0], size = 0; for (const p of f.pixels) if (map[p] >= level) { size++; const x = p % film.width, y = (p - x) / film.width; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x + 1); d = Math.max(d, y + 1); }
   f.box = [a, b, c, d]; f.size = size * film.plan.factor ** 2; // of the outline
@@ -117,7 +118,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261230e", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261230f", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };

@@ -51,6 +51,8 @@ export class View2D {
   }
   text(context, value, x, y, { align = "left", baseline = "middle", color = INK, font = "500 11px system-ui, sans-serif" } = {}) {
     context.font = font; context.textAlign = align; context.textBaseline = baseline; context.lineWidth = 3; context.lineJoin = "round";
+    // Labels stay inside the picture, whatever they belong to.
+    const [w, h] = this.size, wide = context.measureText(value).width, left = align === "center" ? wide / 2 : align === "right" ? wide : 0; x = Math.max(left + 4, Math.min(w - 4 - wide + left, x)); y = Math.max(10, Math.min(h - 10, y));
     context.strokeStyle = "rgba(0,0,0,.75)"; context.strokeText(value, x, y); context.fillStyle = color; context.fillText(value, x, y);
   }
   scaleBar(context, { x = 12, bottom = 14 } = {}) {

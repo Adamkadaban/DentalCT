@@ -1,5 +1,5 @@
 // Reads a scan off the main thread. The files never leave this worker except as voxels.
-import { readScan } from "./formats.mjs?v=20261230e";
+import { readScan } from "./formats.mjs?v=20261230f";
 
 onmessage = async ({ data }) => {
   try {
