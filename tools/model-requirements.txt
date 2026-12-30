@@ -1,0 +1,5 @@
+# Install CPU-only torch AND torchvision from https://download.pytorch.org/whl/cpu first.
+# This environment is for dedicated compute, not the local viewer.
+nnunetv2>=2.6.2,<3
+nibabel>=5.3,<6
+scikit-image>=0.25,<0.27

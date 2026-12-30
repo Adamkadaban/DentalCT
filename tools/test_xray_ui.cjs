@@ -1,0 +1,48 @@
+// The X-ray page on its bundled example. DENTALCT_CPU=1 skips the GPU; DENTALCT_XRAYS=<folder>
+// also opens your own files (screenshots stay in the git-ignored app-test-results/).
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const { serve, launch } = require("./browser.cjs"), { dicom } = require("./dicom_file.cjs");
+const output = "app-test-results/xray", folder = process.env.DENTALCT_XRAYS;
+
+(async () => {
+  fs.mkdirSync(output, { recursive: true });
+  const server = await serve(), browser = await launch(), errors = [], external = [], results = {};
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage(), shot = (name) => page.screenshot({ path: path.join(output, `${name}.png`) });
+    page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => { if (m.type() === "error" && !/VerifyEachNodeIsAssigned/.test(m.text())) errors.push(m.text()); });
+    page.on("request", (r) => { const url = new URL(r.url()); if (!["data:", "blob:"].includes(url.protocol) && url.origin !== server.url) external.push(r.url()); });
+    await page.goto(`${server.url}/xray/?debug${process.env.DENTALCT_CPU ? "&gpu=off" : ""}`); await page.waitForFunction(() => self.crossOriginIsolated, null, { timeout: 20000 }); await page.waitForTimeout(500); await shot("1-landing");
+    const began = Date.now(); await page.click("#example"); await page.waitForFunction(() => xray.films.length === 2 && xray.films.every((f) => f.found || f.failed), null, { timeout: 600000 }); results.example_ms = Date.now() - began;
+    assert.equal(await page.evaluate(() => !!xray.current.failed), false, await page.locator("#status").innerText()); results.provider = await page.evaluate(() => xray.current.provider); await page.waitForTimeout(400); await shot("2-example");
+    const count = () => page.locator("#findings li").count(), range = (v) => page.locator("#sensitivity").evaluate((e, value) => { e.value = value; e.dispatchEvent(new Event("input")); }, v);
+    const usual = results.example_marks = await count(); assert.ok(usual > 0, "the example has visible cavities");
+    await range(0); const few = await count(); await range(100); const many = await count(); assert.ok(few <= usual && usual <= many && few < many, `${few} ${usual} ${many}`); await range(50);
+    await page.locator("#findings button").first().click(); await page.waitForTimeout(200); assert.ok(await page.locator("#reset").isVisible(), "picking a finding zooms to it"); await shot("3-picked"); assert.equal(await page.locator("#findings button[aria-pressed=true]").count(), 1);
+    await page.keyboard.press("Escape"); assert.ok(!(await page.locator("#reset").isVisible()));
+    const mark = await page.evaluate(() => { const [a, b, c, d] = xray.current.found[0].box, r = document.querySelector("#image").getBoundingClientRect(), [x, y] = xray.view.toScreen((a + c) / 2, (b + d) / 2); return [r.left + x, r.top + y]; });
+    await page.mouse.click(...mark); assert.equal(await page.locator("#findings button[aria-pressed=true] b").innerText().then((t) => t.slice(0, 2)), "1.", "clicking a mark picks its row"); await page.keyboard.press("Escape");
+    // Fillings are counted and can be hidden, but don't join the numbered list of things to check.
+    const fillings = +(await page.locator("#count-filling").innerText()); assert.ok(fillings > 0, "the example has fillings"); assert.equal(await count(), await page.evaluate(() => ["caries", "lesion"].reduce((n, k) => n + +document.querySelector(`#count-${k}`).textContent, 0)));
+    const pixels = () => page.locator("#image").evaluate((c) => { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let p = 0; p < d.length; p += 4) if (d[p + 2] > d[p] + 60) n++; return n; }), blue = await pixels(); assert.ok(blue > 200);
+    await page.uncheck("#show-filling"); await page.waitForTimeout(100); assert.ok(await pixels() < blue / 10, "hidden fillings aren't drawn"); await page.check("#show-filling");
+    await page.uncheck("#show-caries"); assert.equal(await page.locator("#findings button b", { hasText: "cavity" }).count(), 0); await page.check("#show-caries");
+    await page.keyboard.press("h"); await page.waitForTimeout(100); assert.equal(await pixels(), 0, "H shows the bare X-ray"); assert.equal(await count(), usual, "the list stays"); await page.keyboard.press("h"); assert.ok(await pixels() > blue / 2);
+    // The panoramic example shows every kind of existing work.
+    await page.evaluate(() => xray.films[1].tab.click()); for (const kind of ["filling", "crown", "root_filling", "implant"]) assert.ok(+(await page.locator(`#count-${kind}`).innerText()) > 0, `the panoramic has a ${kind}`);
+    assert.equal(await page.evaluate(() => xray.current.plan.panoramic), true); await shot("4-panoramic"); await page.evaluate(() => xray.films[0].tab.click());
+    // The same picture as a DICOM file.
+    const film = await page.evaluate(() => { const { width, height, image } = xray.current; return { width, height, gray: Array.from(image.subarray(0, width * height)) }; });
+    await page.locator("#file").setInputFiles({ name: "film.dcm", mimeType: "application/dicom", buffer: dicom({ ...film, gray: film.gray.map((v) => (255 - v) * 16), stored: 12, modality: "IO", inverted: true }) }); await page.waitForFunction(() => xray.films.length === 3 && xray.films[2].found, null, { timeout: 600000 });
+    assert.equal(await page.evaluate(() => xray.films[2].plan.panoramic), false); await page.evaluate(() => xray.films[2].tab.click()); assert.ok(Math.abs(await count() - usual) <= 1, "the DICOM copy reads the same"); await page.evaluate(() => xray.films[0].tab.click());
+    await page.check("#show-teeth"); await page.check("#invert"); await page.waitForTimeout(300); await shot("4-teeth-inverted"); await page.uncheck("#invert"); await page.uncheck("#show-teeth");
+    fs.writeFileSync(path.join(output, "bad.png"), "not an image"); await page.locator("#file").setInputFiles(path.join(output, "bad.png")); await page.waitForFunction(() => /isn't an image/.test(document.querySelector("#status").textContent)); assert.ok(await page.evaluate(() => !!xray.current.found), "a bad file leaves the open X-ray alone");
+    if (folder) {
+      const files = fs.readdirSync(folder).filter((f) => /\.(tiff?|png|jpe?g)$/i.test(f)).map((f) => path.join(folder, f)); await page.reload(); await page.waitForTimeout(500); const start = Date.now(); await page.locator("#file").setInputFiles(files);
+      await page.waitForFunction((n) => xray.films.length === n && xray.films.every((f) => f.found || f.failed), files.length, { timeout: 1800000 }); results.folder_ms = Date.now() - start;
+      results.folder = await page.evaluate(() => xray.films.map((f) => [f.name, f.found?.map((x) => +x.peak.toFixed(2)).slice(0, 8)]));
+      for (let i = 0; i < files.length; i++) { await page.evaluate((n) => xray.films[n].tab.click(), i); await page.waitForTimeout(250); await shot(`own-${i}`); }
+    }
+    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(500); await page.screenshot({ path: path.join(output, "5-phone.png"), fullPage: true }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1, "no sideways scrolling");
+    assert.deepEqual(external, [], "nothing may leave this computer"); assert.deepEqual(errors, []); results.passed = true;
+  } finally { console.log(JSON.stringify(results, null, 1)); if (errors.length) console.log(errors.slice(0, 4)); await browser.close(); server.close(); }
+})().catch((error) => { console.error(error); process.exit(1); });

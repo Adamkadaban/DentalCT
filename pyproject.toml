@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 dentalct-server = "dentalct.server:main"
 dentalct-build = "dentalct.loader:main"
+dentalct-lab = "dentalct.lab:main"
 
 [build-system]
 requires = ["hatchling"]

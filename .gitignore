@@ -1,5 +1,11 @@
 # --- Patient data: NEVER commit (PHI) ---
 *.zip
+*.dctstudy
+*.dctseg
+*.dentalct
+/see.png
+/app-test-results/
+/profile-results/
 VOL_0/
 data/
 *.dcm

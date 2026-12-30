@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DentalCT / Tooth extraction lab</title>
+  <link rel="stylesheet" href="./lab.css">
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/">DentalCT <span>/ extraction lab</span></a>
+    <span class="local"><i></i> Local results · no uploads from this page</span>
+    <a href="#research">Methods &amp; sources <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <p class="eyebrow">SEGMENTATION EXPERIMENTS</p>
+        <h1>Separating teeth from bone.</h1>
+        <p class="lede">Select a surface. Check its boundary against the scan. Compare what each method keeps—and what it gets wrong.</p>
+      </div>
+      <div class="scope">
+        <label for="dataset">Experiment region</label>
+        <select id="dataset" disabled><option>Loading local experiments…</option></select>
+        <p id="scope-detail">Reading results, not running segmentation in your browser.</p>
+      </div>
+    </section>
+    <p class="notice"><strong>Research preview, not a diagnosis.</strong> <span id="notice-detail">Candidate labels are not expert-verified. A clean-looking surface can include bone or omit roots. These masks do not establish canal counts.</span></p>
+    <div id="status" role="status" aria-live="polite">Loading local experiment data…</div>
+
+    <section id="workspace" aria-label="Interactive segmentation viewer" hidden>
+      <div class="workspace-bar">
+        <div class="field method-field"><label for="method">Extraction method</label><select id="method"></select></div>
+        <div class="field candidate-field"><label for="candidate">Select tooth candidate</label><select id="candidate"></select></div>
+        <div id="detail-navigation" hidden>
+          <button id="detail-prev" aria-label="Previous predicted tooth">‹</button>
+          <label for="detail-tooth" class="sr-only">Native tooth detail</label><select id="detail-tooth"></select>
+          <button id="detail-next" aria-label="Next predicted tooth">›</button>
+        </div>
+        <button id="isolate" aria-pressed="false">Isolate selection</button>
+        <button id="open-detail" disabled>Native tooth detail</button>
+        <button id="detail-back" hidden>Back to full scan</button>
+        <button id="reset">Reset view</button>
+        <a class="compare-jump" href="#comparison">Compare methods ↓</a>
+        <span id="resolution" class="resolution"></span>
+      </div>
+      <div id="tooth-list" class="tooth-list" role="group" aria-label="Selectable tooth candidates"></div>
+      <div id="boundary-choice" role="group" aria-label="Tooth boundary comparison" hidden>
+        <span>Outer boundary</span><button data-boundary="learned" aria-pressed="true">Original model</button><button data-boundary="refined" aria-pressed="false">Native edge refinement</button>
+        <span id="boundary-grid"></span>
+      </div>
+      <span id="selection-status" class="sr-only" role="status" aria-live="polite"></span>
+      <p id="method-alert" class="method-alert" role="status" hidden></p>
+      <div id="anatomy-controls" class="anatomy-controls" hidden>
+        <label><input id="show-pulp" type="checkbox"> <i class="swatch pulp-swatch"></i> Predicted pulp spaces</label>
+        <label><input id="show-canals" type="checkbox"> <i class="swatch canal-swatch"></i> Predicted mandibular canals</label>
+        <label id="pulp-source-field" hidden>Pulp model <select id="pulp-source"></select></label>
+        <label><i id="tooth-shell-swatch" class="swatch"></i> Tooth shell <input id="tooth-opacity" type="range" min="0" max="100" value="100"><output id="tooth-opacity-value">100%</output></label>
+        <span id="prediction-badge" class="resolution-badge predicted-badge"></span>
+        <span id="pulp-state" role="status"></span>
+        <p id="anatomy-note">Coarse model predictions, not directly imaged nerves or blood vessels. Pulp labels do not establish canal counts.</p>
+      </div>
+      <div class="viewer-layout">
+        <div class="scene-column">
+          <div class="scene-head"><span id="scene-title">Selectable surfaces</span><span id="selection-label">All candidates</span></div>
+          <div id="scene">
+            <canvas id="surface" tabindex="0" aria-label="3D tooth surfaces. Drag to rotate, scroll to zoom, click a surface to highlight. Arrow keys rotate; N and P select next and previous candidates. The tooth menu is also keyboard accessible."></canvas>
+            <div class="orientation" aria-hidden="true">S ↑ <span>Patient coordinates · mm</span></div>
+            <div class="view-buttons" role="group" aria-label="Camera direction">
+              <button data-view="right">Right</button><button data-view="front">Front</button><button data-view="top">Top</button>
+              <button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button>
+            </div>
+          </div>
+          <div class="scene-controls">
+            <label>Context opacity <input id="bone-opacity" type="range" min="0" max="60" value="16"><output id="bone-value">16%</output></label>
+            <label>Top cut <input id="clip" type="range" min="0" max="100" value="100"><output id="clip-value">Off</output></label>
+          </div>
+          <p class="hint">Drag to orbit · scroll to zoom · click to highlight · right-drag to pan · N/P selects next/previous tooth. <span id="context-note">Gray context is an intensity surface, not a separate bone mask.</span></p>
+        </div>
+        <aside class="inspector" aria-label="Original scan and mask overlays">
+          <div class="inspector-head"><h2>Check the source</h2><label title="Controls overlays in the source panes only, not the 3D layers"><input id="overlay" type="checkbox" checked> Slice overlays</label></div>
+          <span id="source-badge" class="resolution-badge source-badge"></span>
+          <p id="native-note" class="hint" hidden>Native 0.15 mm pixels. Click a source slice to link the other planes.</p>
+          <div class="slice" data-plane="axial">
+            <div class="slice-title"><label for="axial">Axial <span>R ← · A ↑</span></label><output id="axial-value"></output></div>
+            <canvas id="axial-canvas" tabindex="0" aria-label="Axial source. Click or use arrow keys to position the linked crosshair."></canvas>
+            <input id="axial" type="range" min="0" value="0" aria-label="Axial slice">
+          </div>
+          <div class="slice-pair">
+            <div class="slice" data-plane="coronal">
+              <div class="slice-title"><label for="coronal">Coronal</label><output id="coronal-value"></output></div>
+              <canvas id="coronal-canvas" tabindex="0" aria-label="Coronal source. Click or use arrow keys to position the linked crosshair."></canvas>
+              <input id="coronal" type="range" min="0" value="0" aria-label="Coronal slice">
+            </div>
+            <div class="slice" data-plane="sagittal">
+              <div class="slice-title"><label for="sagittal">Sagittal</label><output id="sagittal-value"></output></div>
+              <canvas id="sagittal-canvas" tabindex="0" aria-label="Sagittal source. Click or use arrow keys to position the linked crosshair."></canvas>
+              <input id="sagittal" type="range" min="0" value="0" aria-label="Sagittal slice">
+            </div>
+            <p id="crosshair-position" class="hint" role="status"></p>
+          </div>
+          <details class="display-window"><summary>Display window</summary><div class="window-controls"><label>Center <input id="window-center" type="range" min="-500" max="2500" step="25" value="1000"></label><label>Width <input id="window-width" type="range" min="500" max="5000" step="50" value="3000"></label></div></details>
+          <details id="intensity-preview" class="display-window" hidden>
+            <summary>Exploratory enamel / dentin preview</summary>
+            <label class="intensity-toggle"><input id="intensity-mode" type="checkbox"> Relative intensity bands — not tissue masks</label>
+            <label class="intensity-threshold">Gray-value split <input id="intensity-threshold" type="range" min="0" max="4000" step="25" value="1500"><output id="intensity-value">1500</output></label>
+            <p class="hint"><span class="high-band">Ivory: higher / enamel-like</span> · <span class="low-band">Blue: lower / dentin-like</span>. Values within ±100 of the split stay gray (unclassified), not a confidence interval. These are not tissue masks or calibrated HU. Bone, cavities, cementum and artifacts can be miscolored.</p>
+          </details>
+          <p id="slice-note" class="hint">Colored edges show the computed boundary; crosses show manual foreground seeds.</p>
+        </aside>
+      </div>
+      <div class="finding">
+        <div><p class="eyebrow">WHAT THIS RUN DOES</p><p id="method-note"></p><p id="method-warnings" class="warning"></p></div>
+        <dl id="metrics"></dl>
+      </div>
+    </section>
+
+    <section id="comparison" class="comparison" hidden>
+      <div class="section-head"><div><p class="eyebrow">SAME SLICE. SAME COLORS.</p><h2>See the disagreements.</h2></div><p>Choose a method to inspect it in 3D.<br>Differences are not an accuracy score.</p></div>
+      <div id="comparison-switch" hidden><p>Compare six seeded classical runs with the learned model on the same posterior crop, with native 0.15 mm source slices.</p><button id="open-posterior">Open seven-method comparison →</button></div>
+      <div class="compare-controls">
+        <label for="compare-axial">Axial slice <input id="compare-axial" type="range" min="0" value="0"><output id="compare-axial-value"></output></label>
+        <label><input id="difference" type="checkbox"> <span id="difference-label">Differences vs. active method</span></label>
+        <span id="legend" aria-label="Candidate colors"></span>
+        <a href="#workspace">Inspect active method in 3D ↑</a>
+      </div>
+      <p id="comparison-note" class="hint">Manual seeds define the classical candidates. Model identities, where shown, are predictions.</p>
+      <div id="comparison-grid"></div>
+      <p class="hint">These are actual run outputs, not illustrations. Larger volume does not mean greater accuracy. Gray-value thresholds are specific to this scan, not calibrated HU.</p>
+      <div class="table-wrap"><table id="runs"><caption>Run measurements — descriptive only; no ground-truth accuracy scores</caption><thead><tr><th>Method</th><th>Inputs</th><th>Grid</th><th>Time¹</th><th>Volume</th><th>Boundary contact</th><th>Seed merging</th></tr></thead><tbody></tbody></table></div>
+      <p class="hint">¹ Classical timings cover the posterior crop and surface export. Learned-model timing covers full-scan inference and low-resolution export, excluding display meshes. These are not comparable speed benchmarks. Grid size is processing resolution, not guaranteed anatomical detail.</p>
+      <details><summary>Parameters, seeds &amp; provenance</summary><pre id="provenance"></pre></details>
+      <div id="pulp-comparison" hidden>
+        <div class="section-head"><div><p class="eyebrow">INDEPENDENT PULP PREDICTIONS</p><h2>Compare the internal spaces.</h2></div><p>Same axial slice. Agreement is not ground truth.</p></div>
+        <p id="pulp-comparison-note" class="hint"></p>
+        <p class="pulp-return"><a href="#workspace">Inspect selected pulp layer in 3D ↑</a> <span id="active-pulp-reference"></span></p>
+        <div id="pulp-comparison-grid"></div>
+      </div>
+    </section>
+
+    <section id="research" class="research">
+      <div class="section-head"><div><p class="eyebrow">RESEARCH BENCH</p><h2>What is worth trying next?</h2></div><p>Public tools and primary sources.<br>“Researched” never means “tested here.”</p></div>
+      <div id="research-list"></div>
+      <div class="limitations"><h3>What a Zygote-style interaction needs</h3><p>Clicking a tooth is straightforward once each tooth has its own mask. Getting that boundary right is the hard part: dentin and bone overlap in intensity, adjacent teeth touch, and thin gaps may not resolve. Seeded methods help explore the boundary; trained models add anatomical priors. Both need inspection and correction.</p><p>This lab preserves those distinctions. It does not interpret decay, identify treatment, or count root canals.</p></div>
+    </section>
+  </main>
+  <footer><span>DentalCT / private experiment workspace</span><span id="footer-detail">Local files. No telemetry. No external scripts.</span></footer>
+  <script type="module" src="./lab.js"></script>
+</body>
+</html>
