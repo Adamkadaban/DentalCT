@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0c0e11">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+  <title>DentalCT X-ray</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../app.css?v=20261230e">
+  <link rel="stylesheet" href="./xray.css?v=20261230e">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="../">DentalCT</a>
+    <nav class="tabs"><a href="../">CT</a><a href="./" aria-current="page">X-ray</a></nav>
+    <div class="session"><span id="info"></span><span id="status" role="status" aria-live="polite"></span></div>
+    <button id="open" hidden>Open…</button>
+    <input id="file" type="file" multiple hidden>
+  </header>
+
+  <section id="drop">
+    <div class="pitch">
+      <h1>See what’s on a dental X‑ray</h1>
+      <p class="lede">Outlines possible cavities and dark areas at root tips, and shows fillings, crowns, root canal fillings and implants. Runs in your browser, so your X-rays never leave this device.</p>
+      <div class="row"><button id="choose" class="primary">Open X-rays…</button><button id="example">Try examples</button></div>
+      <p class="hint">Or drop them here. Bitewing, periapical or panoramic, as DICOM, TIFF, PNG or JPEG.</p>
+    </div>
+    <figure id="showcase" data-show="panoramic">
+      <div class="stage"><img data-for="panoramic" src="./example-panoramic.webp" width="1280" height="720" alt="Panoramic X-ray with crowns, fillings, root canals and an implant outlined in different colors"><img data-for="bitewing" src="./example.webp" width="1280" height="720" alt="Bitewing X-ray with possible cavities outlined in orange and fillings in blue"></div>
+      <div class="segmented" role="group" aria-label="Example"><button data-example="panoramic" aria-pressed="true">Panoramic</button><button data-example="bitewing" aria-pressed="false">Bitewing</button></div>
+      <figcaption>Examples: <a href="https://doi.org/10.5281/zenodo.15487430" target="_blank" rel="noopener noreferrer">Mureșanu et al.</a> and <a href="https://doi.org/10.48338/VU01-UHGI3K" target="_blank" rel="noopener noreferrer">ACTA-Bw25</a>, CC BY 4.0</figcaption>
+    </figure>
+  </section>
+
+  <main id="workspace" hidden>
+    <div id="viewer">
+      <section class="pane"><canvas id="image" tabindex="0" aria-label="X-ray. Plus and minus zoom, arrow keys move, 0 resets."></canvas><div class="overlay top-left"><button id="hide" aria-pressed="false" title="Show the bare X-ray (H)">Hide marks</button></div><button id="reset" class="reset" hidden>Reset view</button></section>
+      <nav id="films" aria-label="Open X-rays" hidden></nav>
+    </div>
+    <aside id="panel" aria-label="Findings">
+      <section id="working" hidden><h2 id="working-title">Reading the X-ray</h2><p id="working-text"></p><progress id="working-bar" max="1" aria-label="Progress"></progress><button id="retry" hidden>Try again</button></section>
+      <section id="results">
+        <h2 id="summary" aria-live="polite"></h2>
+        <p id="summary-note"></p>
+        <ol id="findings"></ol>
+      </section>
+      <section id="layers">
+        <h3>To check</h3>
+        <div id="check-kinds"></div>
+        <p id="tips-note" class="note">Bitewings don’t show root tips.</p>
+        <label class="slide">Sensitivity <input id="sensitivity" type="range" min="0" max="100" value="50"></label>
+        <div class="ends"><span>Fewer</span><span id="hidden-marks"></span><span>More</span></div>
+        <h3>Existing work</h3>
+        <div id="work-kinds"></div>
+      </section>
+      <section>
+        <h3>Picture</h3>
+        <label class="check"><input id="show-teeth" type="checkbox"><i class="key outline"></i> Teeth</label>
+        <label class="check"><input id="invert" type="checkbox"> Invert</label>
+        <label class="slide">Contrast <input id="contrast" type="range" min="0" max="100" value="50"></label>
+      </section>
+      <section>
+        <h3>Read as</h3>
+        <div class="segmented" role="group" aria-label="Kind of X-ray"><button data-kind="bitewing" aria-pressed="true">Bitewing or periapical</button><button data-kind="panoramic" aria-pressed="false">Panoramic</button></div>
+      </section>
+      <footer>
+        <details><summary>Accuracy</summary><div id="quality"></div></details>
+      </footer>
+    </aside>
+  </main>
+  <script type="module" src="./xray.js?v=20261230e"></script>
+</body>
+</html>

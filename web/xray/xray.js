@@ -1,0 +1,201 @@
+import { View2D, outline } from "../view2d.mjs?v=20261230e";
+import { decodeTiff, decodeBitmap, normalise, readingPlan } from "./image.mjs?v=20261230e";
+import { MODEL } from "./model.mjs?v=20261230e";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230e";
+
+const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
+const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
+
+const status = (message = "", error = false) => { $("#status").textContent = message; $("#status").classList.toggle("error", error); };
+const visible = (kind) => !S.clean && $(`#show-${kind}`).checked, toCheck = (f) => !!KINDS[f.kind].range;
+// The slider runs from the strictest to the loosest useful setting.
+const threshold = (kind, film) => { const { range, show } = { ...KINDS[kind], ...film.plan.panoramic && KINDS[kind].panoramic }; return range ? range[0] * (range[1] / range[0]) ** ($("#sensitivity").value / 100) : show; };
+const passing = (film) => film.found?.filter((f) => f.peak >= threshold(f.kind, film)) || [];
+// What is on the picture now, things to check first. Their place in the list is their number.
+const shown = (film) => passing(film).filter((f) => visible(f.kind)).sort((a, b) => toCheck(b) - toCheck(a));
+
+// ---------- picture ----------
+function picture(film) {
+  const { width, height, image } = film, data = new ImageData(width, height), invert = $("#invert").checked, low = S.level - S.width / 2;
+  const table = Uint8ClampedArray.from({ length: 256 }, (_, v) => { const t = ((v / 255 - low) / S.width) * 255; return invert ? 255 - Math.max(0, Math.min(255, t)) : t; });
+  for (let p = 0, q = 0; p < image.length; p++, q += 4) { data.data[q] = data.data[q + 1] = data.data[q + 2] = table[image[p]]; data.data[q + 3] = 255; }
+  const canvas = new OffscreenCanvas(width, height); canvas.getContext("2d").putImageData(data, 0, 0); return canvas;
+}
+const view = new View2D($("#image"), {
+  mm: () => [1, 1], contextKey: () => "", zoomOnWheel: true, panOnDrag: true,
+  level(dx, dy) { S.level = Math.max(0, Math.min(1, S.level + dy / 400)); S.width = Math.max(0.05, Math.min(3, S.width + dx / 300)); show(); },
+  drawn: (v) => { $("#reset").hidden = v.zoom <= 1.01 && !v.center && S.width === 1 && S.level === 0.5; },
+  point(u, v, event, phase) { if (phase === "click" && S.current?.found) { const f = nearest(u, v); if (f !== S.picked) pick(f, false); } },
+  hover(p) { hover(p && S.current?.found ? nearest(...p) : null); },
+  overlay(context) {
+    const film = S.current; if (!film?.found) return;
+    view.inImageSpace(context, (px) => {
+      context.lineJoin = "round";
+      if ($("#show-teeth").checked && !S.clean) { film.teethPath ||= outline(film.maps.tooth, film.width, film.height, 127.5, 0.5, 0.5); if (film.teethPath) { context.strokeStyle = TEETH; context.lineWidth = 1.25 * px; context.stroke(film.teethPath); } }
+      for (const f of shown(film).reverse()) { // things to check end up on top
+        const on = f === S.picked || f === S.hovered, { color } = KINDS[f.kind], check = toCheck(f); context.setLineDash(f.kind === "caries" && f.peak < 0.35 ? [5 * px, 4 * px] : []);
+        if (check || on) { context.strokeStyle = "rgba(0,0,0,.55)"; context.lineWidth = 4.5 * px; context.stroke(f.path); }
+        context.strokeStyle = on ? "#fff" : color; context.lineWidth = (check ? 2 : 1.75) * px; context.stroke(f.path);
+      }
+      context.setLineDash([]);
+    });
+    shown(film).forEach((f, i) => {
+      const on = f === S.picked || f === S.hovered, words = toCheck(f) ? `${i + 1}` : on ? KINDS[f.kind].one : ""; if (!words) return;
+      const [x, y] = view.toScreen(f.box[2], f.box[1]); view.text(context, words, x + 4, y - 4, { color: on ? "#fff" : KINDS[f.kind].color, font: "700 13px system-ui, sans-serif" });
+    });
+  },
+});
+// The mark under a point, or the closest one within a fingertip of it.
+function nearest(u, v) {
+  const reach = 22 / view.scale[0]; let best = null, distance = reach;
+  for (const f of shown(S.current)) { const [a, b, c, d] = f.box, away = Math.hypot(Math.max(a - u, 0, u - c), Math.max(b - v, 0, v - d)); if (away < distance) { distance = away; best = f; } }
+  return best;
+}
+function show() { if (!S.current) return; view.setImage(picture(S.current)); view.draw(); }
+
+// ---------- findings ----------
+// Outline at a share of the finding's own peak, so strong and faint ones both hug what the model saw.
+function shape(film, f) {
+  const map = film.maps[f.kind], [x0, y0, x1, y1] = f.box, w = x1 - x0, h = y1 - y0, part = new Float32Array(w * h);
+  for (const p of f.pixels) part[(Math.floor(p / film.width) - y0) * w + p % film.width - x0] = map[p];
+  const level = Math.max(MODEL.low * 255, f.peak * 255 * KINDS[f.kind].edge);
+  if (!toCheck(f)) for (let n = Math.round(1.5 / film.plan.factor ** 2) + 1; n > 0; n--) soften(part, w, h); // metal has clean edges; the map doesn't
+  const path = outline(part, w, h, level, x0 + 0.5, y0 + 0.5);
+  let [a, b, c, d] = [x1, y1, x0, y0], size = 0; for (const p of f.pixels) if (map[p] >= level) { size++; const x = p % film.width, y = (p - x) / film.width; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x + 1); d = Math.max(d, y + 1); }
+  f.box = [a, b, c, d]; f.size = size * film.plan.factor ** 2; // of the outline
+  return path;
+}
+function soften(map, w, h) {
+  for (const [step, along, lines, next] of [[1, w, h, w], [w, h, w, 1]]) for (let l = 0; l < lines; l++) {
+    let before = map[l * next]; for (let i = 0, p = l * next; i < along; i++, p += step) { const now = map[p]; map[p] = (before + 2 * now + (i + 1 < along ? map[p + step] : now)) / 4; before = now; }
+  }
+}
+function hover(f) { if (f === S.hovered) return; S.hovered = f; for (const row of $("#findings").children) row.firstChild.classList.toggle("hover", !!f && row.mark === f); view.draw(); }
+function pick(f, zoom = true) {
+  S.picked = f; if (f) S.clean = false;
+  if (f && zoom) { const [a, b, c, d] = f.box, m = Math.max(S.current.width, S.current.height) * 0.16; view.frame([a - m, b - m, c + m, d + m]); }
+  for (const row of $("#findings").children) { row.firstChild.setAttribute("aria-pressed", String(row.mark === f)); if (row.mark === f) row.scrollIntoView({ block: "nearest" }); }
+  view.draw();
+}
+function row(film, f, number) {
+  const item = document.createElement("li"), button = document.createElement("button"), thumb = document.createElement("canvas"), text = document.createElement("div"), title = document.createElement("b"), note = document.createElement("span");
+  const [a, b, c, d] = f.box, side = Math.max(c - a, d - b) * 1.2 + film.width * 0.05; thumb.width = thumb.height = 120;
+  const context = thumb.getContext("2d"); context.scale(120 / side, 120 / side); context.translate(-(a + c - side) / 2, -(b + d - side) / 2); context.drawImage(view.image, 0, 0); context.strokeStyle = KINDS[f.kind].color; context.lineWidth = side / 45; context.stroke(f.path);
+  const x = (a + c) / 2 / film.width, y = (b + d) / 2 / film.height; title.textContent = `${number}. ${KINDS[f.kind].one}`;
+  note.textContent = `${y < 0.5 ? "Upper" : "Lower"} ${x < 0.4 ? "left" : x > 0.6 ? "right" : "middle"}${f.kind === "caries" && !film.plan.panoramic ? `, ${MODEL.strength(f.peak).toLowerCase()} signal` : ""}`;
+  text.append(title, note); button.append(thumb, text); button.setAttribute("aria-pressed", String(f === S.picked)); item.mark = f; item.append(button);
+  button.onclick = () => f === S.picked ? (view.fit(), pick(null)) : pick(f); button.onpointerenter = () => hover(f); button.onpointerleave = () => hover(null); return item;
+}
+function render() {
+  const film = S.current; if (!film) return;
+  const all = passing(film), list = all.filter((f) => toCheck(f) && $(`#show-${f.kind}`).checked), done = !!film.found; $("#working").hidden = done; $("#results").hidden = $("#layers").hidden = !done; $("#info").textContent = film.name;
+  if (done) {
+    if (S.picked && !all.includes(S.picked)) S.picked = null;
+    const teeth = film.hasTeeth, checks = all.filter(toCheck).length;
+    $("#summary").textContent = !teeth ? "No teeth found" : checks ? `${checks} thing${checks === 1 ? "" : "s"} to check` : "Nothing marked to check";
+    $("#summary-note").textContent = !teeth ? "Is this a dental X-ray?" : checks ? "Marks can be wrong, and problems can be missed. Not a diagnosis." : "Problems can still be missed. Not a diagnosis.";
+    $("#tips-note").hidden = film.plan.panoramic || all.some((f) => f.kind === "lesion"); $("#hide").setAttribute("aria-pressed", String(S.clean));
+    $("#findings").replaceChildren(...list.map((f, i) => row(film, f, i + 1)));
+    for (const kind in KINDS) { const n = all.filter((f) => f.kind === kind).length; $(`#count-${kind}`).textContent = n; $(`#show-${kind}`).closest("label").classList.toggle("none", !n); }
+    const weaker = film.found.filter(toCheck).length - checks; $("#hidden-marks").textContent = weaker ? `${weaker} weaker hidden` : ""; $("#sensitivity").setAttribute("aria-valuetext", `${checks} shown, ${weaker} hidden`);
+  } else {
+    $("#working-title").textContent = film.failed ? "Couldn't read this X-ray" : film.reading ? "Reading the X-ray" : "Waiting"; $("#working-text").textContent = film.failed || (film.reading ? film.progress?.[0] || "" : "");
+    $("#working-bar").hidden = !!film.failed || !film.reading; $("#retry").hidden = !film.failed; if (film.progress?.[1] === undefined) $("#working-bar").removeAttribute("value"); else $("#working-bar").value = film.progress[1];
+  }
+  for (const b of document.querySelectorAll("[data-kind]")) { b.setAttribute("aria-pressed", String((b.dataset.kind === "panoramic") === film.plan.panoramic)); b.disabled = !!film.reading; }
+  $("#films").hidden = S.films.length < 2;
+  for (const f of S.films) {
+    const n = f.found ? passing(f).filter(toCheck).length : 0, state = f.failed ? "couldn't be read" : f.found ? `${n} to check` : "not read yet";
+    f.tab.setAttribute("aria-current", String(f === film)); f.tab.setAttribute("aria-label", `${f.name}, ${state}`); f.tab.classList.toggle("failed", !!f.failed); f.badge.textContent = f.failed ? "!" : f.found ? n : "…"; f.badge.hidden = f.found && !n;
+  }
+  view.draw();
+}
+function select(film) { S.current = film; S.picked = S.hovered = null; resetView(); render(); }
+function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; view.fit(); show(); }
+
+// ---------- reading ----------
+// One film at a time. A failure ends the worker, so the next film starts with a fresh one.
+function read(film) {
+  return new Promise((resolve) => {
+    const worker = S.worker ||= new Worker("./worker.js?v=20261230e", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
+    film.failed = null; film.reading = true; say("Starting…");
+    worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
+    worker.onmessage = ({ data }) => {
+      if (data.phase === "download") say(`Downloading the model, ${Math.round(data.share * MODEL.bytes / 1e6)} of ${Math.round(MODEL.bytes / 1e6)} MB`, data.share);
+      if (data.phase === "run") say("", data.share);
+      if (data.phase === "error") fail(data.message);
+      if (data.phase === "done") {
+        const { maps, found, provider } = data; Object.assign(film, { maps, provider, reading: false });
+        let covered = 0; for (const v of maps.tooth) if (v > 127) covered++; film.hasTeeth = covered > maps.tooth.length * 0.01;
+        for (const f of found) f.path = shape(film, f);
+        film.found = found.filter((f) => f.path && f.size >= KINDS[f.kind].size); render(); resolve();
+      }
+    };
+    worker.postMessage({ image: film.image, width: film.width, height: film.height, ...film.plan, gpu: new URLSearchParams(location.search).get("gpu") !== "off" });
+  });
+}
+function thumbnail(film) {
+  const tab = document.createElement("button"), canvas = document.createElement("canvas"), badge = document.createElement("b"); canvas.height = 152; canvas.width = Math.round(152 * film.width / film.height);
+  canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
+}
+let opening = 0;
+async function openFiles(files) {
+  status(); opening++; let first = null;
+  for (const file of files || []) {
+    try {
+      const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer()), tiff = (head[0] === 0x49 && head[1] === 0x49 && head[2] === 42) || (head[0] === 0x4d && head[1] === 0x4d && head[3] === 42);
+      if (["zip", "nifti", "gzip"].includes(kindOf(head, file.name))) throw new Error("it isn't a single X-ray. 3D scans open on the CT page");
+      const { width, height, gray, panoramic } = tiff ? await decodeTiff(await file.arrayBuffer()) : isDicom(head) ? await readXray(new Uint8Array(await file.arrayBuffer())) : await decodeBitmap(file);
+      if (width < 200 || height < 200 || width * height > 6e7) throw new Error("the image is too small or too large");
+      const film = { name: file.name, width, height, image: normalise(gray), plan: readingPlan(width, height, panoramic) }; S.films.push(film);
+      $("#drop").hidden = true; $("#workspace").hidden = $("#open").hidden = false; thumbnail(film);
+      if (!first) select(first = film);
+      S.queue = S.queue.then(() => read(film));
+    } catch (error) { status(`Couldn't open ${file.name}: ${/source image|decode/i.test(error.message) ? "it isn't an image this browser can read" : error.message}.`, true); }
+  }
+  opening--; render();
+}
+
+// ---------- events ----------
+for (const [list, kinds] of [["#check-kinds", CHECK], ["#work-kinds", WORK]]) $(list).append(...kinds.map((kind) => {
+  const label = document.createElement("label"), box = document.createElement("input"), key = document.createElement("i"), count = document.createElement("span");
+  label.className = "check"; box.type = "checkbox"; box.checked = true; box.id = `show-${kind}`; key.className = `key ${kind}`; count.id = `count-${kind}`; count.className = "count";
+  label.append(box, key, KINDS[kind].many, count); box.onchange = () => { S.clean = false; render(); }; return label;
+}));
+$("#open").onclick = $("#choose").onclick = () => $("#file").click();
+$("#file").onchange = (event) => { const files = [...event.target.files]; event.target.value = ""; openFiles(files); };
+$("#example").onclick = async () => {
+  opening++;
+  try { await openFiles(await Promise.all([["./example.png", "Example bitewing"], ["./example-panoramic.jpg", "Example panoramic"]].map(async ([url, name]) => { const response = await fetch(url); if (!response.ok) throw new Error(); return new File([await response.blob()], name); }))); } catch { status("The examples didn't download.", true); } finally { opening--; }
+};
+addEventListener("dragover", (event) => { event.preventDefault(); document.body.classList.add("dragging"); });
+addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("dragging"); });
+addEventListener("drop", (event) => { event.preventDefault(); document.body.classList.remove("dragging"); openFiles([...event.dataTransfer.files]); });
+for (const b of document.querySelectorAll("[data-example]")) b.onclick = () => { $("#showcase").dataset.show = b.dataset.example; for (const o of document.querySelectorAll("[data-example]")) o.setAttribute("aria-pressed", String(o === b)); };
+$("#sensitivity").oninput = render;
+function reread(film) { Object.assign(film, { found: null, failed: null, progress: null, teethPath: null }); S.picked = null; render(); S.queue = S.queue.then(() => film.found || read(film)); }
+$("#retry").onclick = () => reread(S.current);
+for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic); reread(film); };
+$("#contrast").oninput = () => { S.width = 4 ** ((50 - $("#contrast").value) / 50); show(); };
+$("#show-teeth").onchange = () => { S.clean = false; render(); }; $("#hide").onclick = () => { S.clean = !S.clean; render(); }; $("#invert").onchange = () => { show(); render(); };
+$("#reset").onclick = () => { resetView(); pick(null); }; $("#status").onclick = () => status();
+addEventListener("keydown", (event) => {
+  if (!S.current || event.ctrlKey || event.metaKey || event.target.matches("input[type=range]")) return;
+  if (event.key.toLowerCase() === "h") { $("#hide").click(); return; }
+  if (event.target === $("#image")) {
+    const zoom = { "+": 1.25, "=": 1.25, "-": 0.8 }[event.key], move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (event.key === "0") { resetView(); return; }
+    if (zoom) { view.center ||= [S.current.width / 2, S.current.height / 2]; view.zoom = Math.max(1, Math.min(12, view.zoom * zoom)); if (view.zoom === 1) view.center = null; view.draw(); return; }
+    if (move && view.zoom > 1) { event.preventDefault(); view.center = view.center.map((c, a) => c + move[a] * 60 / view.scale[a]); view.draw(); return; }
+  }
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key], at = S.films.indexOf(S.current);
+  if (step && S.films[at + step]) { event.preventDefault(); select(S.films[at + step]); } else if (event.key === "Escape") { view.fit(); pick(null); }
+});
+$("#quality").replaceChildren(...MODEL.quality.map((text) => { const p = document.createElement("p"); p.textContent = text; return p; }));
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("../sw.js").then(() => navigator.serviceWorker.ready).then(() => {
+  // Reload once for multithreading; see the end of app.js.
+  if (self.crossOriginIsolated || S.films.length || opening) return;
+  const last = +sessionStorage.getItem("dentalct-isolation-reload") || 0; if (Date.now() - last > 30000) { sessionStorage.setItem("dentalct-isolation-reload", String(Date.now())); location.reload(); }
+}).catch(() => {});
+if (new URLSearchParams(location.search).has("debug")) self.xray = Object.assign(S, { view });

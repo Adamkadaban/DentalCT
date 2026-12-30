@@ -1,0 +1,140 @@
+// Reads X-ray files into 8-bit gray, and turns the model's maps into findings. No DOM except
+// decodeBitmap, so the rest runs in Node tests.
+
+// Minimal TIFF: 8/16-bit gray or RGB, uncompressed, LZW, PackBits or Deflate strips.
+export async function decodeTiff(buffer) {
+  const view = new DataView(buffer), little = view.getUint16(0) === 0x4949, u16 = (o) => view.getUint16(o, little), u32 = (o) => view.getUint32(o, little);
+  if (![0x4949, 0x4d4d].includes(view.getUint16(0)) || u16(2) !== 42) throw new Error("not a TIFF image");
+  const tags = new Map(), at = u32(4), size = { 1: 1, 3: 2, 4: 4 };
+  for (let i = 0; i < u16(at); i++) {
+    const o = at + 2 + i * 12, type = u16(o + 2), count = u32(o + 4), bytes = size[type];
+    if (!bytes) continue;
+    const from = bytes * count <= 4 ? o + 8 : u32(o + 8);
+    tags.set(u16(o), Array.from({ length: Math.min(count, 1e6) }, (_, n) => bytes === 1 ? view.getUint8(from + n) : bytes === 2 ? u16(from + n * 2) : u32(from + n * 4)));
+  }
+  const get = (tag, fallback) => tags.get(tag)?.[0] ?? fallback, width = get(256), height = get(257), bits = get(258, 1), samples = get(277, 1), compression = get(259, 1), photometric = get(262, 1);
+  if (!width || !height || ![8, 16].includes(bits) || ![1, 3, 4].includes(samples) || get(284, 1) !== 1 || !tags.has(273) || ![0, 1, 2, 3].includes(photometric) || (photometric === 3 && (bits !== 8 || samples !== 1 || tags.get(320)?.length !== 768))) throw new Error("this kind of TIFF isn't supported; export it as PNG");
+  const row = width * samples * bits / 8, data = new Uint8Array(row * height), starts = tags.get(273), lengths = tags.get(279), perStrip = get(278, height);
+  for (let s = 0; s < starts.length; s++) {
+    let part = new Uint8Array(buffer, starts[s], Math.min(lengths?.[s] ?? data.length, buffer.byteLength - starts[s]));
+    const want = row * Math.min(perStrip, height - s * perStrip);
+    if (compression === 5) part = lzw(part, want);
+    else if (compression === 32773) part = packBits(part, want);
+    else if (compression === 8 || compression === 32946) part = new Uint8Array(await new Response(new Blob([part]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+    else if (compression !== 1) throw new Error("this kind of TIFF isn't supported; export it as PNG");
+    data.set(part.subarray(0, want), s * perStrip * row);
+  }
+  const gray = new Float32Array(width * height), wide = bits === 16, values = new DataView(data.buffer);
+  for (let y = 0, p = 0; y < height; y++) {
+    const last = new Array(samples).fill(0);
+    for (let x = 0; x < width; x++, p++) {
+      let sum = 0;
+      for (let c = 0; c < samples; c++) {
+        const o = y * row + (x * samples + c) * (wide ? 2 : 1); let v = wide ? values.getUint16(o, little) : data[o];
+        if (get(317, 1) === 2) v = last[c] = (last[c] + v) & (wide ? 65535 : 255); // horizontal differencing
+        if (c < 3) sum += v;
+      }
+      gray[p] = sum / Math.min(samples, 3);
+    }
+  }
+  if (photometric === 3) { const map = tags.get(320); for (let p = 0; p < gray.length; p++) gray[p] = (map[gray[p]] + map[256 + gray[p]] + map[512 + gray[p]]) / 3 / 257; }
+  if (photometric === 0) { const top = wide ? 65535 : 255; for (let p = 0; p < gray.length; p++) gray[p] = top - gray[p]; }
+  return { width, height, gray };
+}
+function packBits(input, length) {
+  const out = new Uint8Array(length);
+  for (let i = 0, o = 0; i < input.length && o < length;) {
+    const n = input[i++] << 24 >> 24;
+    if (n >= 0) { out.set(input.subarray(i, Math.min(i + n + 1, i + length - o)), o); i += n + 1; o += n + 1; } else if (n > -128) { out.fill(input[i++], o, o + 1 - n); o += 1 - n; }
+  }
+  return out;
+}
+function lzw(input, length) {
+  const out = new Uint8Array(length), table = []; let bits = 9, bit = 0, o = 0, last = null;
+  const reset = () => { table.length = 258; bits = 9; last = null; };
+  const entry = (code) => code < 256 ? [code] : table[code];
+  reset();
+  while (bit + bits <= input.length * 8 && o < length) {
+    let code = 0; for (let i = 0; i < bits; i++, bit++) code = code << 1 | input[bit >> 3] >> 7 - (bit & 7) & 1;
+    if (code === 257) break;
+    if (code === 256) { reset(); continue; }
+    const now = entry(code) || (last && [...last, last[0]]); if (!now) throw new Error("damaged TIFF image");
+    for (const v of now) if (o < length) out[o++] = v;
+    if (last) table.push([...last, now[0]]);
+    last = now; if (table.length >= (1 << bits) - 1 && bits < 12) bits++;
+  }
+  return out;
+}
+
+export async function decodeBitmap(file) {
+  const image = await createImageBitmap(file), canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, image.width, image.height), gray = new Float32Array(image.width * image.height);
+  for (let p = 0; p < gray.length; p++) gray[p] = (data[p * 4] + data[p * 4 + 1] + data[p * 4 + 2]) / 3;
+  return { width: image.width, height: image.height, gray };
+}
+
+// Percentile stretch over the exposed area; must match normalise() in tools/xray/data.py.
+export function normalise(gray) {
+  let top = 0; for (const v of gray) if (v > top) top = v;
+  const step = Math.max(1, Math.floor(gray.length / 400000)), sample = []; for (let p = 0; p < gray.length; p += step) if (gray[p] > top * 0.02) sample.push(gray[p]);
+  const sorted = Float32Array.from(sample.length ? sample : [0, 1]).sort(), at = (q) => sorted[Math.round(q * (sorted.length - 1))], low = at(0.005), span = Math.max(at(0.995) - low, 1e-6);
+  const out = new Uint8Array(gray.length); for (let p = 0; p < out.length; p++) out[p] = Math.max(0, Math.min(1, (gray[p] - low) / span)) * 255;
+  return out;
+}
+
+// The model reads small films at 1000 px across and panoramics at 3480 (WIDTH and PANORAMIC_WIDTH in
+// tools/xray/data.py). Of a panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
+export function readingPlan(width, height, panoramic = looksPanoramic(width, height)) {
+  if (panoramic) return { panoramic, factor: 3480 / width, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
+  return { panoramic, factor: 1000 / Math.max(width, height), area: [0, 0, width, height] };
+}
+// Long bitewing films are just as wide as panoramics but have far fewer pixels. The page lets people correct this.
+export const looksPanoramic = (width, height) => width / height > 1.6 && width >= 2000;
+
+// Halves an image by averaging 2x2 blocks until `factor` is above one half, so that shrinking a
+// large scan averages its noise away instead of sampling it.
+export function preshrink(image, width, height, factor) {
+  let scale = 1;
+  while (factor * scale <= 0.5) {
+    const w = width >> 1, h = height >> 1, half = new Uint8Array(w * h);
+    for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) { const q = 2 * y * width + 2 * x; half[p] = (image[q] + image[q + 1] + image[q + width] + image[q + width + 1] + 2) >> 2; }
+    image = half; width = w; height = h; scale *= 2;
+  }
+  return { image, width, height, scale };
+}
+
+// Cavities only exist on teeth; this also cuts the map along the gap between touching teeth.
+// Must match on_teeth() in tools/xray/data.py. Both maps are 0..255.
+export function onTeeth(caries, teeth) {
+  return caries.map((v, p) => Math.round(v * Math.max(0, Math.min(1, (teeth[p] - 127.5) / 76.5))));
+}
+
+// Raw model maps to what the page shows: cavities on teeth only, and one kind per restoration.
+// Must match settle() in tools/xray/data.py. maps: {caries, tooth, filling, crown, implant, ...}
+export function settle(maps) {
+  const { filling, crown, implant } = maps, caries = onTeeth(maps.caries, maps.tooth);
+  const keep = (own, a, b) => own.map((v, p) => v >= a[p] && v >= b[p] ? v : 0);
+  return { ...maps, caries, filling: keep(filling, crown, implant), crown: keep(crown, filling, implant), implant: keep(implant, filling, crown) };
+}
+
+// Marks in a 0..255 map, strongest first: {peak 0..1, box, pixels}. Pixels are added from the
+// strongest down. Two growing marks that meet stay separate when the map dips below `dip` of the
+// weaker peak between them. Must match findings() in tools/xray/evaluate.py.
+export function regions(map, width, height, low, least, dip = 0.7) {
+  const order = []; for (let p = 0; p < map.length; p++) if (map[p] >= low) order.push(p);
+  order.sort((a, b) => map[b] - map[a] || a - b);
+  const owner = new Int32Array(map.length).fill(-1), root = [], marks = [], find = (i) => { while (root[i] !== i) i = root[i]; return i; };
+  for (const p of order) {
+    const x = p % width, y = (p - x) / width, near = [];
+    for (let b = Math.max(0, y - 1); b <= Math.min(height - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(width - 1, x + 1); a++) { const o = owner[b * width + a]; if (o >= 0) { const i = find(o); if (!near.includes(i)) near.push(i); } }
+    if (!near.length) { owner[p] = marks.length; root.push(marks.length); marks.push({ peak: map[p], pixels: [p] }); continue; }
+    near.sort((a, b) => marks[b].peak - marks[a].peak || a - b); const [first, ...rest] = near;
+    for (const i of rest) if (map[p] >= dip * marks[i].peak || marks[i].pixels.length < least) { root[i] = first; for (const q of marks[i].pixels) marks[first].pixels.push(q); }
+    owner[p] = first; marks[first].pixels.push(p);
+  }
+  return marks.filter((m, i) => root[i] === i && m.pixels.length >= least).map(({ peak, pixels }) => {
+    let x0 = width, x1 = 0, y0 = height, y1 = 0; for (const p of pixels) { const x = p % width, y = (p - x) / width; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    return { peak: peak / 255, box: [x0, y0, x1 + 1, y1 + 1], pixels };
+  }).sort((a, b) => b.peak - a.peak);
+}

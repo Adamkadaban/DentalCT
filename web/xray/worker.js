@@ -1,0 +1,58 @@
+// Runs the X-ray model on this device. In: {image: Uint8Array (normalised gray), width, height,
+// factor, area}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
+import { preshrink, settle, regions } from "./image.mjs?v=20261230e";
+import { MODEL } from "./model.mjs?v=20261230e";
+const TILE = 512, STEP = 384, CACHE = "dentalct-models-v1";
+let ready = null;
+
+async function modelBytes() {
+  const url = new URL(MODEL.url, import.meta.url).href, cache = self.caches ? await caches.open(CACHE).catch(() => null) : null;
+  const check = async (buffer) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))].map((b) => b.toString(16).padStart(2, "0")).join("") === MODEL.sha256;
+  const kept = await (await cache?.match(url))?.arrayBuffer(); if (kept && await check(kept)) return kept;
+  const response = await fetch(url); if (!response.ok) throw new Error(`the model didn't download (${response.status})`);
+  const reader = response.body.getReader(), buffer = new Uint8Array(MODEL.bytes); let loaded = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; if (loaded + value.length > buffer.length) throw new Error("the model file is damaged"); buffer.set(value, loaded); loaded += value.length; postMessage({ phase: "download", share: loaded / MODEL.bytes }); }
+  if (!await check(buffer)) throw new Error("the model file is damaged");
+  await cache?.put(url, new Response(buffer.slice())).catch(() => {});
+  return buffer.buffer;
+}
+async function start(gpu) {
+  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230e");
+  ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href; ort.env.logLevel = "error";
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 2)) : 1;
+  const bytes = new Uint8Array(await modelBytes());
+  const open = async (provider) => {
+    const session = await ort.InferenceSession.create(bytes, { executionProviders: [provider], graphOptimizationLevel: "all" });
+    const run = async (tile) => { const out = (await session.run({ image: new ort.Tensor("float32", tile, [1, 1, TILE, TILE]) })).maps, data = await out.getData(); out.dispose?.(); return data; };
+    return { run, provider };
+  };
+  if (gpu && await navigator.gpu?.requestAdapter().catch(() => null)) try { const s = await open("webgpu"); await s.run(new Float32Array(TILE * TILE)); return s; } catch { /* use the processor */ }
+  return open("wasm");
+}
+
+onmessage = async ({ data }) => {
+  try {
+    ready ||= start(data.gpu); const session = await ready.catch((error) => { ready = null; throw error; });
+    const { image, width, height, factor, area: [ax, ay, bx, by] } = data, W = Math.max(TILE, Math.round((bx - ax) * factor)), H = Math.max(TILE, Math.round((by - ay) * factor));
+    const small = preshrink(image, width, height, factor), at = (x, y) => small.image[Math.min(small.height - 1, Math.max(0, y)) * small.width + Math.min(small.width - 1, Math.max(0, x))];
+    const inside = (x, y) => x < (bx - ax) * factor && y < (by - ay) * factor;
+    const sample = (x, y) => { const u = ((x + 0.5) / factor + ax) / small.scale - 0.5, v = ((y + 0.5) / factor + ay) / small.scale - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j; return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
+    const starts = (n) => { const count = Math.ceil((n - TILE) / STEP) + 1; return Array.from({ length: count }, (_, i) => count > 1 ? Math.round(i * (n - TILE) / (count - 1)) : 0); };
+    const xs = starts(W), ys = starts(H), ramp = Float32Array.from({ length: TILE }, (_, i) => Math.min(1, (Math.min(i, TILE - 1 - i) + 1) / 64));
+    const sums = MODEL.maps.map(() => new Float32Array(W * H)), weight = new Float32Array(W * H), tile = new Float32Array(TILE * TILE); let done = 0;
+    for (const y0 of ys) for (const x0 of xs) {
+      for (let y = 0, p = 0; y < TILE; y++) for (let x = 0; x < TILE; x++, p++) tile[p] = ((inside(x0 + x, y0 + y) ? sample(x0 + x, y0 + y) / 255 : 0) - MODEL.mean) / MODEL.std;
+      const maps = await session.run(tile);
+      for (let y = 0, p = 0; y < TILE; y++) for (let x = 0, q = (y0 + y) * W + x0; x < TILE; x++, p++, q++) { const w = ramp[x] * ramp[y]; for (let c = 0; c < sums.length; c++) sums[c][q] += maps[c * TILE * TILE + p] * w; weight[q] += w; }
+      postMessage({ phase: "run", share: ++done / (xs.length * ys.length) });
+    }
+    const out = sums.map((sum) => {
+      const map = new Uint8Array(width * height), value = (x, y) => { const q = Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x)); return sum[q] / weight[q]; };
+      for (let y = ay; y < by; y++) for (let x = ax; x < bx; x++) { const u = (x - ax + 0.5) * factor - 0.5, v = (y - ay + 0.5) * factor - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j; map[y * width + x] = Math.round((value(i, j) * (1 - a) + value(i + 1, j) * a) * (1 - b) + (value(i, j + 1) * (1 - a) + value(i + 1, j + 1) * a) * b); }
+      return map;
+    });
+    const maps = settle(Object.fromEntries(MODEL.maps.map((name, c) => [name, out[c]]))), found = [];
+    for (const kind of Object.keys(MODEL.kinds)) for (const mark of regions(maps[kind], width, height, MODEL.low * 255, 25 / factor ** 2)) found.push({ kind, ...mark });
+    postMessage({ phase: "done", maps, found, provider: session.provider }, Object.values(maps).map((m) => m.buffer));
+  } catch (error) { postMessage({ phase: "error", message: String(error?.message || error) }); }
+};
