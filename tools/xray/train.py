@@ -102,7 +102,7 @@ def as_photo(sample, image, rng):
         return cv2.perspectiveTransform(np.asarray(points, np.float32).reshape(-1, 1, 2), H).reshape(-1, 2)
 
     size = shot.shape[::-1]
-    maps = {k: {c: cv2.warpPerspective(m, H, size) for c, m in sample[k].items()} for k in ("maps", "certain")}
+    maps = {k: {c: cv2.warpPerspective(m, H, size) for c, m in sample[k].items()} for k in ("maps", "certain", "guess", "doubt")}
     centres = sample.get("centres")
     grow = float(np.sqrt(abs(np.linalg.det(H[:2, :2] / H[2, 2]))))
     return D.normalise(shot), {**sample, **maps, "factor": sample["factor"] / grow, "polygons": [(c, move(p)) for c, p in sample["polygons"]], "centres": move(centres) if centres is not None and len(centres) else None}
@@ -168,6 +168,10 @@ def crop(sample, rng, focus=0.65):
     for c, m in sample["certain"].items():
         sure = cv2.warpAffine(m, M, (SIZE, SIZE), flags=cv2.INTER_LINEAR) > 0.5
         target[c][sure] = known[c][sure] = 1
+    for c, m in sample["guess"].items():
+        chance = cv2.warpAffine(m, M, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
+        target[c][chance > 150] = 1
+        known[c] = (chance > 150) | (chance < 25)
     for c, m in sample["maps"].items():
         target[c] = cv2.warpAffine(m, M, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
     for c, points in sample["polygons"]:
@@ -187,6 +191,8 @@ def crop(sample, rng, focus=0.65):
             known[c][(one > 0) & (inner == 0)] = 0
             one = inner if inner.any() else one
         target[c][one > 0] = known[c][one > 0] = 1
+    for c, m in sample["doubt"].items():  # looks like one, but nobody drew it
+        known[c][(cv2.warpAffine(m, M, (SIZE, SIZE), flags=cv2.INTER_LINEAR) > 25) & (target[c] == 0)] = 0
     for c, box in sample["unsure"]:
         x, y, w, h = box
         spot = np.zeros((SIZE, SIZE), np.uint8)
@@ -295,8 +301,10 @@ def main():
         "cluj": list(D.cluj(args.data)),
         "pai": list(D.pai(args.data)),
         "panoradent": list(D.panoradent(args.data, "train")),
+        "healthy": [s for s in D.ankara(args.data, "train") if s["healthy"]],
+        "ankara": [s for s in D.ankara(args.data, "train") if not s["healthy"] and s.get("centres")],
     }
-    share = {"pre": {"lesions": 0.2, "pearl": 0.1, "denpar": 0.15, "cluj": 0.32, "pai": 0.1, "panoradent": 0.13}, "fine": {"tichy": 0.27, "lesions": 0.27, "pearl": 0.07, "denpar": 0.1, "cluj": 0.16, "pai": 0.06, "panoradent": 0.07}}[args.stage]
+    share = {"pre": {"lesions": 0.2, "pearl": 0.1, "denpar": 0.15, "cluj": 0.32, "pai": 0.1, "panoradent": 0.13}, "fine": {"tichy": 0.25, "lesions": 0.22, "pearl": 0.06, "denpar": 0.1, "healthy": 0.16, "ankara": 0.08, "cluj": 0.08, "pai": 0.02, "panoradent": 0.03}}[args.stage]
     print({k: len(films[k]) for k in share}, flush=True)
     groups = [(s, films[k]) for k, s in share.items()]
     model = build(args.encoder).cuda().to(memory_format=torch.channels_last)

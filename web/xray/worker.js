@@ -1,8 +1,8 @@
 // Runs the X-ray model on this device. In: {image: Uint8Array (normalised gray), width, height,
 // factor, area, panoramic}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
-import { preshrink, settle, regions, absorb } from "./image.mjs?v=20261230i";
-import { shapeOf } from "./shape.mjs?v=20261230i";
-import { MODEL } from "./model.mjs?v=20261230i";
+import { preshrink, settle, regions, absorb, atRoots } from "./image.mjs?v=20261230j";
+import { shapeOf } from "./shape.mjs?v=20261230j";
+import { MODEL } from "./model.mjs?v=20261230j";
 const CACHE = "dentalct-models-v1", ready = new Map();
 
 async function modelBytes(model) {
@@ -18,7 +18,7 @@ async function modelBytes(model) {
 }
 async function start(model, gpu) {
   const TILE = model.tile;
-  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230i");
+  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230j");
   ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href; ort.env.logLevel = "error";
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 2)) : 1;
   const bytes = new Uint8Array(await modelBytes(model));
@@ -55,7 +55,10 @@ onmessage = async ({ data }) => {
     });
     const maps = settle(Object.fromEntries(MODEL.maps.map((name, c) => [name, out[c]]))); let found = [];
     for (const kind of Object.keys(MODEL.kinds)) for (const mark of regions(maps[kind], width, height, MODEL.low * 255, 25 / factor ** 2)) found.push({ kind, ...mark });
-    if (!data.panoramic) found = absorb(found, maps, width); // panoramics were scored without this
+    if (!data.panoramic) { // panoramics were scored without these
+      const tips = found.filter((m) => m.kind === "lesion"), real = new Set(atRoots(tips, maps.lesion, maps.tooth, image, width, height, factor));
+      found = absorb(found.filter((m) => m.kind !== "lesion" || real.has(m)), maps, width);
+    }
     found = found.filter((mark) => {
       const { edge, size } = MODEL.kinds[mark.kind], map = maps[mark.kind], level = Math.max(MODEL.low * 255, mark.peak * 255 * edge); let count = 0; for (const p of mark.pixels) if (map[p] >= level) count++;
       mark.size = count * factor ** 2; if (mark.size < size) return false;

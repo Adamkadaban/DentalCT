@@ -158,6 +158,22 @@ export function absorb(found, maps, width) {
   return found.filter((m) => !gone.has(m));
 }
 
+// A dark area at a root tip has to touch a tooth and can't be the film's white frame or torn packet edge.
+// Works on cells of about 8 pixels at the model's scale. Must match at_roots() in tools/xray/evaluate.py.
+export function atRoots(marks, map, tooth, image, width, height, factor) {
+  const g = Math.max(1, Math.round(8 / factor)), w = Math.ceil(width / g), h = Math.ceil(height / g), teeth = new Uint8Array(w * h), sum = new Float32Array(w * h), count = new Uint32Array(w * h);
+  for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) { const c = Math.floor(y / g) * w + Math.floor(x / g); sum[c] += image[p]; count[c]++; if (tooth[p] > 127) teeth[c] = 1; }
+  const white = (c) => !teeth[c] && sum[c] >= 235 * count[c], frame = new Uint8Array(w * h), queue = [];
+  for (let c = 0; c < w * h; c++) { const x = c % w, y = (c - x) / w; if ((!x || !y || x === w - 1 || y === h - 1) && white(c)) { frame[c] = 1; queue.push(c); } }
+  for (const c of queue) { const x = c % w; for (const q of [x ? c - 1 : c, x < w - 1 ? c + 1 : c, c - w, c + w]) if (q >= 0 && q < w * h && !frame[q] && white(q)) { frame[q] = 1; queue.push(q); } }
+  const wide = (cells, r) => { const out = new Uint8Array(w * h); for (let c = 0; c < w * h; c++) if (cells[c]) { const x = c % w, y = (c - x) / w; for (let b = Math.max(0, y - r); b <= Math.min(h - 1, y + r); b++) for (let a = Math.max(0, x - r); a <= Math.min(w - 1, x + r); a++) out[b * w + a] = 1; } return out; };
+  const near = wide(teeth, 2), rim = wide(frame, 4);
+  return marks.filter((m) => {
+    let all = 0, touching = 0, framed = 0; for (const p of m.pixels) if (map[p] >= m.peak * 127.5) { const x = p % width, c = Math.floor((p - x) / width / g) * w + Math.floor(x / g); all++; touching += near[c]; framed += rim[c]; }
+    return touching > all * 0.05 && framed < all * 0.3;
+  });
+}
+
 // Marks in a 0..255 map, strongest first: {peak 0..1, box, pixels}. Pixels are added from the
 // strongest down. Two growing marks that meet stay separate when the map dips below `dip` of the
 // weaker peak between them. Must match findings() in tools/xray/evaluate.py.

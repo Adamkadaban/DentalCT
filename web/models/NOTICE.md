@@ -26,6 +26,8 @@ They learned from:
 - *Intraoral Radiographic Database for Periapical Lesions, Restorations, and Tooth Decay Detection*, Torres Mendez et
   al., doi:10.17632/znby8r7bvc. CC BY 4.0. Cavities, restorations and root tips.
 - *RCT-PEARL*, Rasnayake et al., doi:10.5281/zenodo.24033967. CC BY 4.0. Root canal fillings.
+- *Lesion_Dataset: Periapical Radiographs for Lesion Classification*, Can, doi:10.5281/zenodo.18824283. CC BY 4.0. Healthy
+  root tips and lesions. Only used for `small.onnx`.
 - *Dataset for Automating Dental Condition Detection on Panoramic Radiographs*, Mureșanu, Hedeșiu and Iacob,
   doi:10.5281/zenodo.15487430. CC BY 4.0. Everything, on panoramics.
 - *Panoramic radiographs with periapical lesions*, Do, doi:10.17632/kx52tk2ddj. CC BY 4.0. Root tips, on panoramics.

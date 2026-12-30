@@ -7,7 +7,7 @@ import { buildAnatomy, dropStrays, cleanTooth, joinCanal, packLabels, pulpProbab
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, absorb, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
 import { shapeOf, contours, area } from "../web/xray/shape.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
@@ -269,6 +269,13 @@ test("a crown inside a filling joins it, one beside it doesn't", () => {
   put("filling", 5, 5, 35, 35); put("crown", 12, 12, 22, 22); put("crown", 45, 10, 55, 20);
   const found = absorb(["filling", "crown"].flatMap((kind) => regions(maps[kind], w, 60, 40, 4).map((m) => ({ kind, ...m }))), maps, w);
   assert.deepEqual(found.map((m) => [m.kind, m.pixels.length]), [["filling", 900], ["crown", 100]]); assert.equal(maps.filling[15 * w + 15], 200);
+});
+
+test("root-tip marks need a tooth and never sit on the film's frame", () => {
+  const w = 400, h = 300, image = new Uint8Array(w * h).fill(90), tooth = new Uint8Array(w * h), map = new Uint8Array(w * h), put = (m, x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = v; };
+  put(image, 0, 0, w, 40, 255); put(tooth, 80, 50, 120, 200, 255); put(image, 80, 50, 120, 200, 200);
+  put(map, 85, 200, 115, 230, 220); put(map, 300, 200, 330, 230, 220); put(map, 85, 20, 125, 48, 220); // at the root, out in the bone, on the frame by the crown
+  const marks = regions(map, w, h, 15, 25); assert.equal(marks.length, 3); const kept = atRoots(marks, map, tooth, image, w, h, 1); assert.deepEqual(kept.map((m) => m.box), [[85, 200, 115, 230]]);
 });
 
 test("X-rays are brought to the scale and contrast the model learned", () => {

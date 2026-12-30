@@ -1,7 +1,7 @@
 // Turns raw model output into the anatomy the viewer draws: smooth per-tooth probability fields
 // (not voxel labels), cleaned teeth, pulp assigned to teeth, joined canals and an upper/lower map.
 // Fields are 0..255; a boundary is where a field crosses 127.5. Arrays are z,y,x.
-import { MODELS, modelGrid, yielder, CLASS_TO_LABEL, TOOTH_INFO, numberingWarning } from "./autoseg.mjs?v=20261230i";
+import { MODELS, modelGrid, yielder, CLASS_TO_LABEL, TOOTH_INFO, numberingWarning } from "./autoseg.mjs?v=20261230j";
 
 export const EDGE = 127.5, LEFT_CANAL = 240, RIGHT_CANAL = 241;
 const JAW_LOWER = 1, JAW_UPPER = 2;

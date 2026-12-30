@@ -161,10 +161,35 @@ def page_maps(model, image, factor, panoramic, step=SIZE * 3 // 4):
     return D.settle(maps)
 
 
+def at_roots(found, chance, tooth, image, factor):
+    """Lesion marks that touch a tooth and aren't on the film's white frame. Must match atRoots() in
+    web/xray/image.mjs."""
+    height, width = image.shape
+    g = max(1, int(8 / factor + 0.5))
+    h, w = -(-height // g), -(-width // g)
+    rows, columns = np.arange(height) // g, np.arange(width) // g
+    cell = rows[:, None] * w + columns[None]
+    count = np.bincount(cell.ravel(), minlength=h * w)
+    teeth = np.bincount(cell.ravel(), (tooth > 0.5).ravel(), minlength=h * w) > 0
+    white = (np.bincount(cell.ravel(), image.ravel().astype(float), minlength=h * w) >= 235 * count) & ~teeth
+    _, label = cv2.connectedComponents(white.reshape(h, w).astype(np.uint8), connectivity=4)
+    rim = np.unique(np.concatenate([label[0], label[-1], label[:, 0], label[:, -1]]))
+    frame = np.isin(label, rim[rim > 0]).astype(np.uint8)
+    near = cv2.dilate(teeth.reshape(h, w).astype(np.uint8), np.ones((5, 5), np.uint8)).ravel()
+    edge = cv2.dilate(frame, np.ones((9, 9), np.uint8)).ravel()
+    keep = []
+    for f in found:
+        pixels = np.array(f[3])
+        cells = cell.ravel()[pixels[chance.ravel()[pixels] >= f[0] * 0.5]]
+        if near[cells].mean() > 0.05 and edge[cells].mean() < 0.3:
+            keep.append(f)
+    return keep
+
+
 def match(job):
     """One film and one kind: [(peak, size, share inside a true one)] for each mark, and for each true
     one, the [(peak, size)] of the marks on it. Sizes are in pixels at the model's scale."""
-    chance, boxes, factor, edge = job
+    chance, boxes, factor, edge, *film = job
     spots, inside_any = [], np.zeros(chance.shape, bool)
     for x, y, w, h in boxes:
         spot = np.zeros(chance.shape, bool)
@@ -172,7 +197,10 @@ def match(job):
         spots.append(spot)
         inside_any |= spot
     marks, hits = [], [[] for _ in boxes]
-    for peak, _, _, pixels in findings(chance, least=25 / factor**2):
+    found = findings(chance, least=25 / factor**2)
+    if film:
+        found = at_roots(found, chance, *film, factor)
+    for peak, _, _, pixels in found:
         pixels = np.array(pixels)
         pixels = pixels[chance.ravel()[pixels] >= peak * edge]  # the outline the page draws
         size = len(pixels) * factor**2
@@ -204,7 +232,7 @@ def score_kinds(model, films, kinds, settings, keep=None):
             for name, channels in kinds.items():
                 chance = 1 - np.prod([1 - maps[c] for c in channels], axis=0)
                 boxes = true_boxes(s, {D.RESTORATION} if name == "restoration" else channels)
-                jobs[name].append(pool.apply_async(match, ((chance, boxes, s["factor"], 0.5 if name in ("cavity", "lesion") else 0.7),)))
+                jobs[name].append(pool.apply_async(match, ((chance, boxes, s["factor"], 0.5 if name in ("cavity", "lesion") else 0.7, *((maps[D.TOOTH], np.array(s["image"]())) if name == "lesion" and not s["panoramic"] else ())),)))
         done = {name: [j.get() for j in jobs[name]] for name in kinds}
     if keep is not None:
         keep.append(done)
@@ -220,7 +248,7 @@ def score_kinds(model, films, kinds, settings, keep=None):
 
 
 # Lowest score and smallest size shown, chosen on --split val. web/xray/model.mjs uses the same ones.
-SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.25, 50)}
+SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.35, 50)}
 PANORAMIC = {"cavity": 0.5, "lesion": 0.4}  # stricter scores where panoramics need them
 
 
@@ -233,7 +261,7 @@ def main():
     parser.add_argument("--keep", help="for kinds: save every mark here, to choose SETTINGS from")
     parser.add_argument("--maps", help="for acta: score the page's own output instead of a model")
     parser.add_argument("--encoder", default=ENCODER)
-    parser.add_argument("--threshold", type=float, default=0.25)
+    parser.add_argument("--threshold", type=float, default=0.35)
     parser.add_argument("--dentists", action="store_true", help="also score each dentist against the rest")
     args = parser.parse_args()
     models = load(args.models, args.encoder)

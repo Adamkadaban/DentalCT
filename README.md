@@ -42,11 +42,12 @@ and outlines:
 
 How it did on X-rays it never saw in training, checked against dentists' labels:
 
-- **Bitewings, another clinic.** Found 39 of 56 cavities between teeth that reached the dentin and 25 of 96 that were only
-  in the enamel. Wrongly marked 10 of 217 healthy surfaces.
-- **Periapicals.** Found 61 of 91 dark areas at root tips, and about four in five of those marks were right. Marked 3 of 63
-  films where dentists marked none. Found 29 of 49 cavities, with about a fifth of those marks right. Found 381 of 394 root canal fillings and 212 of 225 fillings and
-  crowns.
+- **Bitewings, another clinic.** Found 37 of 56 cavities between teeth that reached the dentin and 22 of 96 that were only
+  in the enamel. Wrongly marked 6 of 217 healthy surfaces.
+- **Periapicals.** Found 37 of 55 cavities, and about a third of those marks were right. Found 385 of 394 root canal
+  fillings and 216 of 228 fillings and crowns.
+- **Root tips, on periapicals.** At one clinic it marked 208 of 246 films with a lesion and 5 of 239 healthy ones. At
+  another it found 65 of 98 lesions, and about four in five of those marks were right.
 - **Panoramics, other clinics.** Found 82% of fillings, 91% of crowns, 87% of root canal fillings, 15 of 16 implants, 63%
   of cavities and 48% of dark areas at root tips. About half of the cavity and root tip marks were right.
 

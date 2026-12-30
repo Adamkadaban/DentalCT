@@ -8,8 +8,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>DentalCT X-ray</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../app.css?v=20261230i">
-  <link rel="stylesheet" href="./xray.css?v=20261230i">
+  <link rel="stylesheet" href="../app.css?v=20261230j">
+  <link rel="stylesheet" href="./xray.css?v=20261230j">
 </head>
 <body>
   <header class="topbar">
@@ -49,7 +49,7 @@
       <section id="layers">
         <h3>To check</h3>
         <div id="check-kinds"></div>
-        <p id="tips-note" class="note">Bitewings don’t show root tips.</p>
+        <p id="tips-note" class="note">Only shows if the root tips are in the picture.</p>
         <label class="slide">Sensitivity <input id="sensitivity" type="range" min="0" max="100" value="50"></label>
         <div class="ends"><span>Fewer</span><span id="hidden-marks"></span><span>More</span></div>
         <h3>Existing work</h3>
@@ -70,6 +70,6 @@
       </footer>
     </aside>
   </main>
-  <script type="module" src="./xray.js?v=20261230i"></script>
+  <script type="module" src="./xray.js?v=20261230j"></script>
 </body>
 </html>

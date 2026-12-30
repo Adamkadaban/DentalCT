@@ -1,7 +1,7 @@
-import { View2D, outline } from "../view2d.mjs?v=20261230i";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, looksPanoramic } from "./image.mjs?v=20261230i";
-import { MODEL } from "./model.mjs?v=20261230i";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230i";
+import { View2D, outline } from "../view2d.mjs?v=20261230j";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, looksPanoramic } from "./image.mjs?v=20261230j";
+import { MODEL } from "./model.mjs?v=20261230j";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230j";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -130,7 +130,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261230i", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261230j", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -153,7 +153,7 @@ function thumbnail(film) {
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
 let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261230i").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then((b) => new Float32Array(b)).catch((error) => { kindFile = null; throw error; });
+const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261230j").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then((b) => new Float32Array(b)).catch((error) => { kindFile = null; throw error; });
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {

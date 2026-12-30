@@ -2,7 +2,7 @@
 // density surface, teeth, pulp and canals are surfaces of the anatomy fields (see anatomy.mjs).
 // World units are millimetres, centred on the volume; axes x (patient left), y (posterior), z (up).
 // While the view is still, frames with sub-pixel jitter accumulate into a clean, antialiased image.
-import { dilate } from "./anatomy.mjs?v=20261230i";
+import { dilate } from "./anatomy.mjs?v=20261230j";
 
 const LOW = -1000, SPAN = 4071;
 

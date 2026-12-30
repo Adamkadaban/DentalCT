@@ -6,6 +6,7 @@ Expected layout under --data (licences and links in web/models/NOTICE.md):
   pearl/     periapicals, polygons: root canal fillings
   cluj/      panoramics, boxes: cavities, fillings, crowns, root canals, implants, root-tip lesions
   pai_*.parquet     panoramics, boxes: root-tip lesions
+  ankara/    periapicals sorted into healthy and with a root-tip lesion, nothing outlined
   panoradent/       panoramics, boxes: cavities, root-tip lesions, root-canal-treated teeth
   denpar_*.parquet  periapicals, tooth masks
   acta/      bitewings. The final cavity test only: never train or tune on it.
@@ -17,6 +18,7 @@ and what is labelled in it. Channels a set doesn't label are left out of the los
 import collections
 import csv
 import glob
+import hashlib
 import io
 import json
 import os
@@ -90,7 +92,7 @@ def size_of(source):
 
 def sample(name, image, width, height, labelled, panoramic=False, **rest):
     factor = PANORAMIC_WIDTH / width if panoramic else WIDTH / max(width, height)
-    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], **rest}
+    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], "guess": {}, "doubt": {}, **rest}
 
 
 def metal(image):
@@ -168,10 +170,50 @@ def lesion_split(root):
 def lesions(root, split):
     train, test = lesion_split(root)
     label_of = {Path(p).stem: p for p in glob.glob(str(Path(root) / "lesions/**/*.txt"), recursive=True)}
-    for f in train if split == "train" else test:
-        w, h = size_of(f)
-        shapes = [(LESIONS[c], p * [w, h]) for c, p in polygon_rows(label_of[Path(f).stem])]
-        yield sample("lesions/" + Path(f).name, partial(read, f), w, h, {CARIES, LESION, RESTORATION}, polygons=shapes, centres=[p.mean(0) for _, p in shapes])
+    files = train if split == "train" else test
+    size = {f: size_of(f) for f in files}
+    own = {f: [(LESIONS[c], p * size[f]) for c, p in polygon_rows(label_of[Path(f).stem])] for f in files}
+    # Many films are in the set twice, and 28% of the cavities drawn on one copy are missing on the
+    # other. Copies share their labels.
+    small = [cv2.resize(cv2.imread(f, 0), (96, 96), interpolation=cv2.INTER_AREA).astype(np.float32).ravel() for f in files]
+    small = np.stack([(a - a.mean()) / (a.std() + 1e-6) for a in small])
+    same = small @ small.T / small.shape[1] > 0.985
+    for i, f in enumerate(files):
+        w, h = size[f]
+        shapes = list(own[f])
+        for j in np.flatnonzero(same[i]):
+            if j == i or size[files[j]] != (w, h):
+                continue
+            for c, p in own[files[j]]:
+                x, y = p.mean(0)
+                if not any(k == c and cv2.pointPolygonTest(q.astype(np.float32), (float(x), float(y)), False) >= 0 for k, q in shapes):
+                    shapes.append((c, p))
+        yield sample("lesions/" + Path(f).name, partial(read, f), w, h, {CARIES, LESION, RESTORATION}, polygons=shapes, doubt=hint(root, "lesions/" + Path(f).name, CARIES), centres=[p.mean(0) for _, p in shapes])
+
+
+def hint(root, name, channel):
+    """An earlier model's map of a film, from hints.py: {channel: uint8 map} or nothing."""
+    f = Path(root) / "hints" / (name.replace("/", "_") + ".npy")
+    return {channel: np.load(f)} if f.exists() else {}
+
+
+def ankara(root, split):
+    """Split by patient. Healthy films are proof of no lesion. On the others only the film is labelled,
+    so an earlier model's strongest area stands in for the lesion, and unclear areas are left out."""
+    for kind in ("healthy_root", "lesion"):
+        for f in sorted(glob.glob(str(Path(root) / "ankara" / kind / "*"))):
+            part = int(hashlib.sha256(Path(f).name.split("_")[0].encode()).hexdigest(), 16) % 10
+            if split != ("test" if part < 2 else "val" if part == 2 else "train"):
+                continue
+            w, h = size_of(f)
+            name = "ankara/" + Path(f).name
+            guess = {} if kind == "healthy_root" else hint(root, name, LESION)
+            film = sample(name, partial(read, f), w, h, {LESION} if kind == "healthy_root" else set(), guess=guess, healthy=kind == "healthy_root")
+            film["factor"] = 950 / w  # these show about two teeth, 27 mm
+            if guess:
+                ys, xs = np.nonzero(guess[LESION] > 150)
+                film["centres"] = [(xs.mean(), ys.mean())] if len(xs) else None
+            yield film
 
 
 def pearl(root, split):
