@@ -1,6 +1,9 @@
-// The bundled X-ray model. Settings and scores come from tools/xray/evaluate.py; see ../models/NOTICE.md.
+// The bundled X-ray models: one for bitewings and periapicals, one for panoramics. Settings and scores
+// come from tools/xray/evaluate.py; see ../models/NOTICE.md.
 export const MODEL = {
-  url: "./xray.onnx", sha256: "dcdf876a107a4ba52a519a5802047484853878d0663042827799d8aacbdfdd46", bytes: 44401469, mean: 0.45, std: 0.25,
+  small: { url: "./small.onnx", sha256: "6fc8b3b406d66d9a3eaa9ed0d97a1edaddaedf8ee871aca4b048a8b23a1a978b", bytes: 44401469, tile: 640 },
+  panoramic: { url: "./panoramic.onnx", sha256: "dcdf876a107a4ba52a519a5802047484853878d0663042827799d8aacbdfdd46", bytes: 44401469, tile: 512 },
+  mean: 0.45, std: 0.25,
   maps: ["caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion"], // in output order
   low: 0.06, // marks weaker than this are noise
   // range: the sensitivity slider, strictest to loosest; its middle is the tested setting. show: a fixed
@@ -14,13 +17,13 @@ export const MODEL = {
     root_filling: { one: "Root canal filling", many: "Root canal fillings", color: "#7fd9a4", edge: 0.7, show: 0.7, size: 200 },
     implant: { one: "Implant", many: "Implants", color: "#5fd0d8", edge: 0.7, show: 0.5, size: 200 },
   },
-  // On held-out bitewings, a median of 8, 6, 1 and 1 of 8 dentists had marked spots with these scores.
+  // On held-out bitewings, a median of 8, 7, 2 and 1 of 8 dentists had marked spots with these scores.
   // It is the model's score, not the chance or the depth of a cavity.
   strength: (peak) => peak >= 0.7 ? "Strong" : peak >= 0.55 ? "Medium" : peak >= 0.35 ? "Weak" : "Very weak",
   quality: [
     "Tested on X-rays the model never saw in training, against dentists’ labels.",
-    "Bitewings, from another clinic: found 39 of 56 cavities between teeth that reached the dentin, and 24 of 96 that were only in the enamel. Wrongly marked 10 of 217 healthy surfaces. Fillings and crowns weren’t tested here.",
-    "Periapicals: found 87 of 91 dark areas at root tips, but fewer than half of those marks were right. Found 384 of 394 root canal fillings, 206 of 225 fillings and crowns, and 22 of 49 cavities.",
+    "Bitewings, from another clinic: found 39 of 56 cavities between teeth that reached the dentin, and 25 of 96 that were only in the enamel. Wrongly marked 10 of 217 healthy surfaces. Fillings and crowns weren’t tested here.",
+    "Periapicals: found 87 of 91 dark areas at root tips, but only a third of those marks were right. Found 29 of 49 cavities, with about a fifth of those marks right. Found 381 of 394 root canal fillings, and 212 of 225 fillings and crowns.",
     "Panoramics, from other clinics: found 82% of fillings, 91% of crowns, 87% of root canal fillings, 15 of 16 implants, 63% of cavities and 48% of dark areas at root tips. About half of the cavity and root tip marks were right.",
   ],
 };

@@ -1,6 +1,6 @@
-"""Convert a trained X-ray model for the browser: web/xray/xray.onnx.
+"""Convert a trained X-ray model for the browser: web/xray/small.onnx or panoramic.onnx.
 
-Input: one 512x512 gray tile, scaled by MEAN and STD in train.py. Output: one map per
+Input: one square gray tile, scaled by MEAN and STD in train.py. Output: one map per
 channel in data.py, probabilities times 255, averaged over the tile and its mirror image. Weights are stored as float16.
 """
 
@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from export_onnx import half_weights  # noqa: E402
 from train import ENCODER, build  # noqa: E402
 
-SIZE = 512
 
 
 class Reader(torch.nn.Module):
@@ -37,11 +36,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--tile", type=int, default=640)
     parser.add_argument("--encoder", default=ENCODER)
     args = parser.parse_args()
     net = build(args.encoder, pretrained=False)
     net.load_state_dict(torch.load(args.model, map_location="cpu"))
-    reader, tile = Reader(net).eval(), torch.randn(1, 1, SIZE, SIZE)
+    reader, tile = Reader(net).eval(), torch.randn(1, 1, args.tile, args.tile)
     torch.onnx.export(reader, tile, str(args.out), input_names=["image"], output_names=["maps"], opset_version=17, dynamo=False)
     onnx.save(half_weights(onnx.load(str(args.out))), str(args.out))
     got = onnxruntime.InferenceSession(str(args.out)).run(None, {"image": tile.numpy()})[0]

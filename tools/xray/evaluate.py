@@ -127,7 +127,7 @@ def ensemble(models, image, factor=1.0):
 
 
 @torch.no_grad()
-def page_maps(model, image, factor, panoramic, step=384):
+def page_maps(model, image, factor, panoramic, step=SIZE * 3 // 4):
     """What web/xray/worker.js computes: overlapping tiles over the band that holds the teeth."""
     height, width = image.shape
     x0, y0, x1, y1 = [round(f * (height if i % 2 else width)) for i, f in enumerate((0.12, 0.3, 0.88, 0.82))] if panoramic else (0, 0, width, height)
@@ -239,13 +239,13 @@ def main():
     models = load(args.models, args.encoder)
     if args.what == "cv":
         samples = [(i % 5, s) for i, s in enumerate(D.tichy(args.data)) if i % 5 < len(models)]
-        lesion_scores([(findings(D.on_teeth(*predict(models[f], s["image"]())[:2])), *D.consensus(s["marks"])) for f, s in samples])
+        lesion_scores([(findings(D.on_teeth(*predict(models[f], s["image"](), s["factor"])[:2])), *D.consensus(s["marks"])) for f, s in samples])
         if args.dentists:
             dentists(args.data)
     if args.what == "teeth":
         dice = []
         for s in D.denpar(args.data, "test"):
-            p, t = ensemble(models, s["image"]())[1] > 0.5, s["maps"][D.TOOTH] > 0.5
+            p, t = ensemble(models, s["image"](), s["factor"])[1] > 0.5, s["maps"][D.TOOTH] > 0.5
             dice.append(2 * (p & t).sum() / (p.sum() + t.sum()))
         print("tooth Dice", round(float(np.mean(dice)), 3), "over", len(dice), "images")
     if args.what == "kinds":

@@ -42,10 +42,11 @@ and outlines:
 
 How it did on X-rays it never saw in training, checked against dentists' labels:
 
-- **Bitewings, another clinic.** Found 39 of 56 cavities between teeth that reached the dentin and 24 of 96 that were only
+- **Bitewings, another clinic.** Found 39 of 56 cavities between teeth that reached the dentin and 25 of 96 that were only
   in the enamel. Wrongly marked 10 of 217 healthy surfaces.
-- **Periapicals.** Found 87 of 91 dark areas at root tips, but fewer than half of those marks were right. Found 384 of 394
-  root canal fillings, 206 of 225 fillings and crowns, and only 22 of 49 cavities.
+- **Periapicals.** Found 87 of 91 dark areas at root tips, but only a third of those marks were right. Found 29 of 49
+  cavities, with about a fifth of those marks right. Found 381 of 394 root canal fillings and 212 of 225 fillings and
+  crowns.
 - **Panoramics, other clinics.** Found 82% of fillings, 91% of crowns, 87% of root canal fillings, 15 of 16 implants, 63%
   of cavities and 48% of dark areas at root tips. About half of the cavity and root tip marks were right.
 
@@ -81,5 +82,5 @@ Never commit scans. `.gitignore` covers the usual formats.
 
 ## License
 
-Code: [MIT](LICENSE). The X-ray model is for non-commercial use only, because some of its training data is. See
+Code: [MIT](LICENSE). The X-ray models are for non-commercial use only, because some of its training data is. See
 [models and data](web/models/NOTICE.md).

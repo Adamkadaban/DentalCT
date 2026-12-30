@@ -17,8 +17,9 @@ import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).parent))
 import data as D  # noqa: E402
+from photo import photo  # noqa: E402
 
-SIZE = 512
+SIZE = 640
 MEAN, STD = 0.45, 0.25
 ENCODER = "tu-tf_efficientnetv2_s.in21k_ft_in1k"  # Apache-2.0
 N = len(D.CHANNELS)
@@ -63,13 +64,77 @@ def box_evidence(channel, box, image, warped, corners):
     return inside & (warped > high), inside & (warped > low) & (warped <= high)
 
 
+def fade(image, sample, rng):
+    """Turns some of a film's fillings and crowns gray, like composite and old core material. Real films
+    have too few of these, and the model took them for cavities. Their label stays the same."""
+    image = np.array(image)
+    for c, points in sample["polygons"]:
+        if c != D.RESTORATION or rng.random() < 0.5:
+            continue
+        points = np.round(points).astype(np.int32)
+        x, y, w, h = cv2.boundingRect(points)
+        pad = max(4, round(max(w, h) * 0.25))
+        x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(image.shape[1], x + w + pad), min(image.shape[0], y + h + pad)
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            continue
+        part = image[y0:y1, x0:x1].astype(np.float32)
+        mask = np.zeros(part.shape, np.uint8)
+        cv2.fillPoly(mask, [points - [x0, y0]], 1)
+        around = part[(mask == 0) & (part > np.percentile(part, 30))]
+        inside = part[mask > 0]
+        if around.size < 50 or inside.size < 50 or np.median(inside) < np.median(around) + 25:
+            continue
+        # Only the bright material changes, along its own edge rather than the drawn outline.
+        bright = cv2.GaussianBlur(((part > (np.median(inside) + np.median(around)) / 2) & (mask > 0)).astype(np.float32), (0, 0), 1.2)
+        texture = cv2.GaussianBlur(np.random.default_rng(rng.randrange(1 << 30)).normal(0, 1, part.shape).astype(np.float32), (0, 0), max(1.0, w / rng.uniform(4, 12)))
+        blotchy = rng.random() < 0.4  # old fillings can be patchy and as dark as decay
+        texture *= (rng.uniform(15, 32) if blotchy else rng.uniform(0, 18)) / max(float(texture.std()), 1e-6)
+        gray = np.median(around) + (rng.uniform(-50, 10) if blotchy else rng.uniform(-25, 45)) + (part - np.median(inside)) * rng.uniform(0.3, 1.0) + texture
+        image[y0:y1, x0:x1] = np.clip(part * (1 - bright) + gray * bright, 0, 255).astype(np.uint8)
+    return image
+
+
+def as_photo(sample, image, rng):
+    """The same film photographed from a screen, with its labels moved along."""
+    shot, H = photo(np.ascontiguousarray(image), np.random.default_rng(rng.randrange(1 << 30)))
+
+    def move(points):
+        return cv2.perspectiveTransform(np.asarray(points, np.float32).reshape(-1, 1, 2), H).reshape(-1, 2)
+
+    size = shot.shape[::-1]
+    maps = {k: {c: cv2.warpPerspective(m, H, size) for c, m in sample[k].items()} for k in ("maps", "certain")}
+    centres = sample.get("centres")
+    grow = float(np.sqrt(abs(np.linalg.det(H[:2, :2] / H[2, 2]))))
+    return D.normalise(shot), {**sample, **maps, "factor": sample["factor"] / grow, "polygons": [(c, move(p)) for c, p in sample["polygons"]], "centres": move(centres) if centres is not None and len(centres) else None}
+
+
+def snap(mask, image):
+    """Pulls a hand-drawn outline of something bright onto its real edge."""
+    band = max(3, round(np.sqrt(mask.sum()) * 0.12))
+    k = np.ones((2 * band + 1, 2 * band + 1), np.uint8)
+    core, wide = cv2.erode(mask, k), cv2.dilate(mask, k)
+    ring = (wide > 0) & (mask == 0)
+    if core.sum() < 30 or ring.sum() < 30:
+        return mask
+    bright, dark = np.median(image[core > 0]), np.median(image[ring])
+    if bright < dark + 30:
+        return mask
+    soft = cv2.GaussianBlur(image, (0, 0), 1.0)
+    return np.where(core > 0, 1, (soft > (bright + dark) / 2) & (wide > 0)).astype(np.uint8)
+
+
 def crop(sample, rng, focus=0.65):
     """Random affine crop: image, targets and known-pixel masks for the N channels + restoration."""
     image = sample["image"]()
+    if not sample["panoramic"]:
+        if rng.random() < 0.5:
+            image = fade(image, sample, rng)
+        if rng.random() < 0.12:
+            image, sample = as_photo(sample, image, rng)
     height, width = image.shape
     zoom = sample["factor"] * rng.uniform(0.7, 1.4)
     if not sample["panoramic"] and rng.random() < 0.3:
-        zoom *= 0.5  # small films at the size of a panoramic, which have tooth outlines and exact shapes
+        zoom *= 0.4  # small films at the size of a panoramic, which have tooth outlines and exact shapes
     centres = sample.get("centres")
     if centres is not None and len(centres) and rng.random() < focus:
         cx, cy = rng.choice(centres)
@@ -106,7 +171,27 @@ def crop(sample, rng, focus=0.65):
     for c, m in sample["maps"].items():
         target[c] = cv2.warpAffine(m, M, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
     for c, points in sample["polygons"]:
-        cv2.fillPoly(target[c], [np.round(move(points)).astype(np.int32)], 1.0)
+        one = np.zeros((SIZE, SIZE), np.uint8)
+        cv2.fillPoly(one, [np.round(move(points)).astype(np.int32)], 1)
+        if not one.any():
+            continue
+        if c == D.ROOT:  # thin, and already drawn closely
+            pass
+        elif c in D.WORK:
+            one = snap(one, warped)
+        else:  # drawn loosely, so its rim says nothing
+            band = max(1, round(np.sqrt(one.sum()) * 0.06))
+            k = np.ones((2 * band + 1, 2 * band + 1), np.uint8)
+            known[c][(cv2.dilate(one, k) > 0) & (one == 0) & (target[c] == 0)] = 0
+            inner = cv2.erode(one, k)
+            known[c][(one > 0) & (inner == 0)] = 0
+            one = inner if inner.any() else one
+        target[c][one > 0] = known[c][one > 0] = 1
+    for c, box in sample["unsure"]:
+        x, y, w, h = box
+        spot = np.zeros((SIZE, SIZE), np.uint8)
+        cv2.fillConvexPoly(spot, np.round(move([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])).astype(np.int32), 1)
+        known[c][spot > 0] = 0
     for c, box in sample["boxes"]:
         x, y, w, h = box
         corners = move([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
@@ -209,8 +294,9 @@ def main():
         "denpar": list(D.denpar(args.data, "train")),
         "cluj": list(D.cluj(args.data)),
         "pai": list(D.pai(args.data)),
+        "panoradent": list(D.panoradent(args.data, "train")),
     }
-    share = {"pre": {"lesions": 0.2, "pearl": 0.1, "denpar": 0.15, "cluj": 0.4, "pai": 0.15}, "fine": {"tichy": 0.3, "lesions": 0.2, "pearl": 0.06, "denpar": 0.12, "cluj": 0.2, "pai": 0.12}}[args.stage]
+    share = {"pre": {"lesions": 0.2, "pearl": 0.1, "denpar": 0.15, "cluj": 0.32, "pai": 0.1, "panoradent": 0.13}, "fine": {"tichy": 0.27, "lesions": 0.27, "pearl": 0.07, "denpar": 0.1, "cluj": 0.16, "pai": 0.06, "panoradent": 0.07}}[args.stage]
     print({k: len(films[k]) for k in share}, flush=True)
     groups = [(s, films[k]) for k, s in share.items()]
     model = build(args.encoder).cuda().to(memory_format=torch.channels_last)

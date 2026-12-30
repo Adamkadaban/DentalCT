@@ -6,6 +6,7 @@ Expected layout under --data (licences and links in web/models/NOTICE.md):
   pearl/     periapicals, polygons: root canal fillings
   cluj/      panoramics, boxes: cavities, fillings, crowns, root canals, implants, root-tip lesions
   pai_*.parquet     panoramics, boxes: root-tip lesions
+  panoradent/       panoramics, boxes: cavities, root-tip lesions, root-canal-treated teeth
   denpar_*.parquet  periapicals, tooth masks
   acta/      bitewings. The final cavity test only: never train or tune on it.
 
@@ -32,9 +33,9 @@ EXPERTS = range(1, 6)  # annotators E0-E4; 6 to 8 are the less experienced ones
 CLUJ = {4: CARIES, 2: FILLING, 1: CROWN, 3: ROOT, 0: IMPLANT, 7: LESION}  # see its legend.txt
 # lesions/classes.txt. The dataset's web page swaps the first two; the counts it gives fit this order.
 LESIONS = {0: CARIES, 1: LESION, 2: RESTORATION}
-# Pixels across a 40 mm film, and across a panoramic. Panoramics are read at about half the tooth size,
-# which is all the detail they have and lets the model see twice as far around each spot.
-WIDTH, PANORAMIC_WIDTH = 1000, 3480
+# Pixels across a 40 mm film, and across a panoramic. Panoramics are read with smaller teeth, which is
+# all the detail they have and lets the model see further around each spot.
+WIDTH, PANORAMIC_WIDTH = 1400, 3480
 # The bitewings only have cavities labelled. These lists, by position in the set, were made by eye
 # from contact sheets so that the model also sees bitewings without dental work.
 NO_WORK = {0, 2, 3, 5, 7, 11, 14, 18, 19, 20, 21, 24, 27, 30, 32, 33, 34, 43, 44, 45, 46, 47, 52, 53, 55, 60, 61, 65, 72, 77, 78, 79, 97, 99}
@@ -89,7 +90,7 @@ def size_of(source):
 
 def sample(name, image, width, height, labelled, panoramic=False, **rest):
     factor = PANORAMIC_WIDTH / width if panoramic else WIDTH / max(width, height)
-    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, **rest}
+    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], **rest}
 
 
 def metal(image):
@@ -204,6 +205,25 @@ def pai(root, split="train"):
         for row in pd.read_parquet(f).itertuples():
             boxes = [(LESION, tuple(map(float, b))) for b in row.objects["bbox"]]
             yield sample("pai/" + row.image_id, partial(read, row.image["bytes"], Path(root) / "cache" / ("pai_" + row.image_id + ".npy")), int(row.width), int(row.height), {LESION}, panoramic=True, boxes=boxes, centres=[(x + w / 2, y + h / 2) for _, (x, y, w, h) in boxes])
+
+
+def panoradent(root, split):
+    base = Path(root) / "panoradent"
+    kinds = {2: CARIES, 6: LESION, 7: LESION}
+    for row in csv.DictReader((base / "splits/split_train_valid_test.csv").open()):
+        if (row["split"] == "test") != (split == "test"):
+            continue
+        f = base / "images" / row["Image_ID"]
+        w, h = size_of(f)
+        boxes, treated = [], []
+        for line in (base / "labels" / (f.stem + ".txt")).read_text().splitlines():
+            c, cx, cy, bw, bh = (float(v) for v in line.split()[:5])
+            box = ((cx - bw / 2) * w, (cy - bh / 2) * h, bw * w, bh * h)
+            if c in kinds:
+                boxes.append((kinds[c], box))
+            elif c == 3:
+                treated.append(box)  # the whole tooth, crown and all, so only "somewhere in here"
+        yield sample("panoradent/" + f.name, partial(read, str(f), Path(root) / "cache" / ("pd_" + f.stem + ".npy")), w, h, {CARIES, LESION, ROOT}, panoramic=True, boxes=boxes, unsure=[(ROOT, b) for b in treated], centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
 def denpar(root, split):

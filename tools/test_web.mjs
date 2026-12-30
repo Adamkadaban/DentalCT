@@ -7,7 +7,7 @@ import { buildAnatomy, dropStrays, cleanTooth, joinCanal, packLabels, pulpProbab
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, tidy, regions } from "../web/xray/image.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
 
@@ -237,8 +237,15 @@ test("TIFF X-rays decode exactly, LZW included, and other files are refused", as
   await assert.rejects(decodeTiff(cmyk.buffer), /isn't supported/, "colour schemes it can't turn into gray are refused, not misread");
 });
 
+test("an outline loses its crumbs and pinholes but keeps real gaps", () => {
+  const w = 30, h = 20, map = new Float32Array(w * h), put = (x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) map[y * w + x] = v; };
+  put(2, 2, 22, 18, 200); put(5, 5, 6, 6, 10); put(10, 6, 16, 14, 10); put(26, 3, 27, 5, 200); put(0, 0, 1, 1, 200);
+  tidy(map, w, h, 100); const at = (x, y) => map[y * w + x] >= 100;
+  assert.ok(at(5, 5), "pinhole filled"); assert.ok(!at(12, 9), "a real gap stays"); assert.ok(!at(26, 3) && !at(0, 0), "crumbs dropped"); assert.ok(at(3, 3) && !at(24, 10));
+});
+
 test("X-rays are brought to the scale and contrast the model learned", () => {
-  assert.equal(readingPlan(846, 662).factor, 1000 / 846); assert.equal(readingPlan(846, 662).panoramic, false);
+  assert.equal(readingPlan(846, 662).factor, 1400 / 846); assert.equal(readingPlan(846, 662).panoramic, false);
   const wide = readingPlan(2944, 1488); assert.ok(wide.panoramic && wide.area[0] > 300 && wide.area[3] < 1300);
   assert.equal(readingPlan(1400, 700).panoramic, false, "a long bitewing film isn't a panoramic"); assert.equal(readingPlan(1400, 700, true).panoramic, true);
   const checks = Uint8Array.from({ length: 64 }, (_, p) => ((p % 8) + (p >> 3)) % 2 ? 200 : 0), small = preshrink(checks, 8, 8, 0.25);

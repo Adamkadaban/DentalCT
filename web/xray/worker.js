@@ -1,26 +1,26 @@
 // Runs the X-ray model on this device. In: {image: Uint8Array (normalised gray), width, height,
-// factor, area}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
-import { preshrink, settle, regions } from "./image.mjs?v=20261230f";
-import { MODEL } from "./model.mjs?v=20261230f";
-const TILE = 512, STEP = 384, CACHE = "dentalct-models-v1";
-let ready = null;
+// factor, area, panoramic}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
+import { preshrink, settle, regions } from "./image.mjs?v=20261230g";
+import { MODEL } from "./model.mjs?v=20261230g";
+const CACHE = "dentalct-models-v1", ready = new Map();
 
-async function modelBytes() {
-  const url = new URL(MODEL.url, import.meta.url).href, cache = self.caches ? await caches.open(CACHE).catch(() => null) : null;
-  const check = async (buffer) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))].map((b) => b.toString(16).padStart(2, "0")).join("") === MODEL.sha256;
+async function modelBytes(model) {
+  const url = new URL(model.url, import.meta.url).href, cache = self.caches ? await caches.open(CACHE).catch(() => null) : null;
+  const check = async (buffer) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))].map((b) => b.toString(16).padStart(2, "0")).join("") === model.sha256;
   const kept = await (await cache?.match(url))?.arrayBuffer(); if (kept && await check(kept)) return kept;
   const response = await fetch(url); if (!response.ok) throw new Error(`the model didn't download (${response.status})`);
-  const reader = response.body.getReader(), buffer = new Uint8Array(MODEL.bytes); let loaded = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; if (loaded + value.length > buffer.length) throw new Error("the model file is damaged"); buffer.set(value, loaded); loaded += value.length; postMessage({ phase: "download", share: loaded / MODEL.bytes }); }
+  const reader = response.body.getReader(), buffer = new Uint8Array(model.bytes); let loaded = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; if (loaded + value.length > buffer.length) throw new Error("the model file is damaged"); buffer.set(value, loaded); loaded += value.length; postMessage({ phase: "download", share: loaded / model.bytes }); }
   if (!await check(buffer)) throw new Error("the model file is damaged");
   await cache?.put(url, new Response(buffer.slice())).catch(() => {});
   return buffer.buffer;
 }
-async function start(gpu) {
-  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230f");
+async function start(model, gpu) {
+  const TILE = model.tile;
+  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230g");
   ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href; ort.env.logLevel = "error";
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 2)) : 1;
-  const bytes = new Uint8Array(await modelBytes());
+  const bytes = new Uint8Array(await modelBytes(model));
   const open = async (provider) => {
     const session = await ort.InferenceSession.create(bytes, { executionProviders: [provider], graphOptimizationLevel: "all" });
     const run = async (tile) => { const out = (await session.run({ image: new ort.Tensor("float32", tile, [1, 1, TILE, TILE]) })).maps, data = await out.getData(); out.dispose?.(); return data; };
@@ -32,7 +32,8 @@ async function start(gpu) {
 
 onmessage = async ({ data }) => {
   try {
-    ready ||= start(data.gpu); const session = await ready.catch((error) => { ready = null; throw error; });
+    const model = data.panoramic ? MODEL.panoramic : MODEL.small, TILE = model.tile, STEP = TILE * 3 / 4;
+    if (!ready.has(model)) ready.set(model, start(model, data.gpu)); const session = await ready.get(model).catch((error) => { ready.delete(model); throw error; });
     const { image, width, height, factor, area: [ax, ay, bx, by] } = data, W = Math.max(TILE, Math.round((bx - ax) * factor)), H = Math.max(TILE, Math.round((by - ay) * factor));
     const small = preshrink(image, width, height, factor), at = (x, y) => small.image[Math.min(small.height - 1, Math.max(0, y)) * small.width + Math.min(small.width - 1, Math.max(0, x))];
     const inside = (x, y) => x < (bx - ax) * factor && y < (by - ay) * factor;

@@ -15,11 +15,12 @@ Weights are stored as 16-bit floats; nothing else was changed.
   Cite Zhang et al., *J Dent* 2026, doi:10.1016/j.jdent.2026.106643.
   https://github.com/simzhangbest/TAPSeg
 
-## X-ray model
+## X-ray models
 
-**`../xray/xray.onnx`** was trained for this project with `tools/xray/`. It is licensed
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): share and adapt it with credit, but not commercially.
-It learned from:
+**`../xray/small.onnx`** (bitewings and periapicals) and **`../xray/panoramic.onnx`** were trained for this project with
+`tools/xray/`. They are licensed
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): share and adapt them with credit, but not commercially.
+They learned from:
 
 - *Dental caries in bitewing radiographs*, Tichý et al., doi:10.17632/4fbdxs7s7w. CC BY-NC 3.0. Cavities.
 - *Intraoral Radiographic Database for Periapical Lesions, Restorations, and Tooth Decay Detection*, Torres Mendez et
@@ -28,13 +29,14 @@ It learned from:
 - *Dataset for Automating Dental Condition Detection on Panoramic Radiographs*, Mureșanu, Hedeșiu and Iacob,
   doi:10.5281/zenodo.15487430. CC BY 4.0. Everything, on panoramics.
 - *Panoramic radiographs with periapical lesions*, Do, doi:10.17632/kx52tk2ddj. CC BY 4.0. Root tips, on panoramics.
+- *PanoraDent*, Kohinoor et al., doi:10.17632/2w8ppb94s4. CC BY 4.0. Cavities and root tips, on panoramics. Only used for `small.onnx`.
 - *DenPAR: Annotated Intra-Oral Periapical Radiographs*, Rasnayaka et al., doi:10.5281/zenodo.16645076. CC BY 4.0.
   Tooth outlines.
 
-It starts from EfficientNetV2-S ImageNet weights in [timm](https://github.com/huggingface/pytorch-image-models)
-(Apache-2.0) and uses [segmentation_models.pytorch](https://github.com/qubvel-org/segmentation_models.pytorch) (MIT).
+They start from EfficientNetV2-S ImageNet weights in [timm](https://github.com/huggingface/pytorch-image-models)
+(Apache-2.0) and use [segmentation_models.pytorch](https://github.com/qubvel-org/segmentation_models.pytorch) (MIT).
 
-Its cavity marks were tested, never trained, on *ACTA-Bw25-RefStd*, González Valenzuela et al., doi:10.48338/VU01-UHGI3K. CC BY 4.0.
+Cavity marks on bitewings were tested, never trained, on *ACTA-Bw25-RefStd*, González Valenzuela et al., doi:10.48338/VU01-UHGI3K. CC BY 4.0.
 The example bitewing comes from that set, and the example panoramic from the test part of Mureșanu et al. above. Outlines
 were added.
 

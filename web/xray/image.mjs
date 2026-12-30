@@ -83,11 +83,11 @@ export function normalise(gray) {
   return out;
 }
 
-// The model reads small films at 1000 px across and panoramics at 3480 (WIDTH and PANORAMIC_WIDTH in
+// The model reads small films at 1400 px across and panoramics at 3480 (WIDTH and PANORAMIC_WIDTH in
 // tools/xray/data.py). Of a panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
 export function readingPlan(width, height, panoramic = looksPanoramic(width, height)) {
   if (panoramic) return { panoramic, factor: 3480 / width, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
-  return { panoramic, factor: 1000 / Math.max(width, height), area: [0, 0, width, height] };
+  return { panoramic, factor: 1400 / Math.max(width, height), area: [0, 0, width, height] };
 }
 // Long bitewing films are just as wide as panoramics but have far fewer pixels. The page lets people correct this.
 export const looksPanoramic = (width, height) => width / height > 1.6 && width >= 2000;
@@ -116,6 +116,22 @@ export function settle(maps) {
   const { filling, crown, implant } = maps, caries = onTeeth(maps.caries, maps.tooth);
   const keep = (own, a, b) => own.map((v, p) => v >= a[p] && v >= b[p] ? v : 0);
   return { ...maps, caries, filling: keep(filling, crown, implant), crown: keep(crown, filling, implant), implant: keep(implant, filling, crown) };
+}
+
+// Fills pinholes in a mark and drops the crumbs around it, so that its outline is one clean line.
+// map: w x h values; the mark is where they reach `level`. Changes map in place.
+export function tidy(map, w, h, level, share = 0.06) {
+  const seen = new Uint8Array(map.length), groups = [];
+  for (let start = 0; start < map.length; start++) if (!seen[start]) {
+    const inside = map[start] >= level, cells = [start]; let edge = false; seen[start] = 1;
+    for (let i = 0; i < cells.length; i++) {
+      const p = cells[i], x = p % w, y = (p - x) / w; if (!x || !y || x === w - 1 || y === h - 1) edge = true;
+      for (const q of [x ? p - 1 : p, x < w - 1 ? p + 1 : p, y ? p - w : p, y < h - 1 ? p + w : p]) if (!seen[q] && map[q] >= level === inside) { seen[q] = 1; cells.push(q); }
+    }
+    groups.push({ inside, edge, cells });
+  }
+  const largest = groups.reduce((n, g) => g.inside ? Math.max(n, g.cells.length) : n, 0);
+  for (const { inside, edge, cells } of groups) if (cells.length < largest * share && (inside || !edge)) for (const p of cells) map[p] = inside ? level * 0.5 : level * 1.5;
 }
 
 // Marks in a 0..255 map, strongest first: {peak 0..1, box, pixels}. Pixels are added from the

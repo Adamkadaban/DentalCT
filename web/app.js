@@ -1,14 +1,14 @@
-import { makeSampler } from "./sampler.js?v=20261230f";
-import { parseOverlays } from "./overlays.js?v=20261230f";
-import { scanFingerprint } from "./fingerprint.mjs?v=20261230f";
-import { MODELS, modelGrid, resampleForModel, unflipYX, pulpRegion, tileStarts } from "./autoseg.mjs?v=20261230f";
-import { buildAnatomy, pulpProbability } from "./anatomy.mjs?v=20261230f";
-import { encodeResults, decodeResults, looksLikeResults } from "./results-file.mjs?v=20261230f";
-import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "./slice-math.mjs?v=20261230f";
-import { View2D } from "./view2d.mjs?v=20261230f";
-import { planeSection, obliqueSection, sectionOutlines, panoramicOutlines } from "./sections.mjs?v=20261230f";
-import { drawChart } from "./chart.mjs?v=20261230f";
-import { toothLength, canalGap, cheekSide } from "./measure.mjs?v=20261230f";
+import { makeSampler } from "./sampler.js?v=20261230g";
+import { parseOverlays } from "./overlays.js?v=20261230g";
+import { scanFingerprint } from "./fingerprint.mjs?v=20261230g";
+import { MODELS, modelGrid, resampleForModel, unflipYX, pulpRegion, tileStarts } from "./autoseg.mjs?v=20261230g";
+import { buildAnatomy, pulpProbability } from "./anatomy.mjs?v=20261230g";
+import { encodeResults, decodeResults, looksLikeResults } from "./results-file.mjs?v=20261230g";
+import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "./slice-math.mjs?v=20261230g";
+import { View2D } from "./view2d.mjs?v=20261230g";
+import { planeSection, obliqueSection, sectionOutlines, panoramicOutlines } from "./sections.mjs?v=20261230g";
+import { drawChart } from "./chart.mjs?v=20261230g";
+import { toothLength, canalGap, cheekSide } from "./measure.mjs?v=20261230g";
 
 const $ = (selector) => document.querySelector(selector), $$ = (selector) => [...document.querySelectorAll(selector)];
 const PLANES = ["axial", "coronal", "sagittal"], AXIS = { axial: 0, coronal: 1, sagittal: 2 };
@@ -293,7 +293,7 @@ function fieldOfView(volume, [z, y, x]) {
 async function probeGpu() {
   if (S.gpu !== undefined) return S.gpu;
   if (!navigator.gpu || new URLSearchParams(location.search).get("gpu") === "off") return (S.gpu = null);
-  const worker = new Worker("./segment-worker.js?v=20261230f", { type: "module" });
+  const worker = new Worker("./segment-worker.js?v=20261230g", { type: "module" });
   S.gpu = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), 15000), done = (value) => { clearTimeout(timer); resolve(value); };
     worker.onmessage = ({ data }) => { if (data.phase === "probe") done(data.gpu); };
@@ -312,7 +312,7 @@ async function startView() {
   if (job !== S.viewJob) return;
   let view = null;
   try {
-    const { initVolume } = await import("./vol3d.js?v=20261230f");
+    const { initVolume } = await import("./vol3d.js?v=20261230g");
     view = await initVolume($("#volume-canvas"), { volume: S.volume, shape: S.meta.shape, spacing: S.meta.spacing_mm || [0.15, 0.15, 0.15], fov: S.cutByScan, cancelled: () => job !== S.viewJob, detail: gpu?.rate > FAST ? "full" : "half" }, {
       onPick: (id) => { if (id > 0) selectTooth(id, { camera: false }); else if (id < 0 && S.selected) selectTooth(0); },
       onHover: (id) => hover(id, true), label: (id) => { const t = S.anatomy?.tooth(id); return t ? `#${t.universal} ${t.anatomy}` : ""; },
@@ -480,7 +480,7 @@ function stopFinding() { S.job++; S.worker?.terminate(); S.worker = null; S.canc
 async function runModel(name, job, backend, region, small) {
   const model = MODELS[name], { volume, meta } = S, grid = modelGrid(model, meta.shape, meta.spacing_mm), shape = grid.map((g) => g.size);
   const input = await resampleForModel(volume, meta.shape, grid, model.flipYX, () => job !== S.job);
-  const worker = S.worker = new Worker("./segment-worker.js?v=20261230f", { type: "module" }), gpu = backend === "gpu";
+  const worker = S.worker = new Worker("./segment-worker.js?v=20261230g", { type: "module" }), gpu = backend === "gpu";
   try {
     return await new Promise((resolve, reject) => {
       let watchdog = 0;
@@ -576,7 +576,7 @@ async function saveResults() {
 
 // ---------- opening files ----------
 async function decodeScan(files) {
-  const worker = new Worker("./worker.js?v=20261230f", { type: "module" });
+  const worker = new Worker("./worker.js?v=20261230g", { type: "module" });
   try {
     return await new Promise((resolve, reject) => {
       worker.onerror = (event) => reject(new Error(event.message || "the decoder failed"));
