@@ -7,7 +7,8 @@ import { buildAnatomy, dropStrays, cleanTooth, joinCanal, packLabels, pulpProbab
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, tidy, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, absorb, regions } from "../web/xray/image.mjs";
+import { shapeOf, contours, area } from "../web/xray/shape.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
 
@@ -237,11 +238,37 @@ test("TIFF X-rays decode exactly, LZW included, and other files are refused", as
   await assert.rejects(decodeTiff(cmyk.buffer), /isn't supported/, "colour schemes it can't turn into gray are refused, not misread");
 });
 
-test("an outline loses its crumbs and pinholes but keeps real gaps", () => {
-  const w = 30, h = 20, map = new Float32Array(w * h), put = (x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) map[y * w + x] = v; };
-  put(2, 2, 22, 18, 200); put(5, 5, 6, 6, 10); put(10, 6, 16, 14, 10); put(26, 3, 27, 5, 200); put(0, 0, 1, 1, 200);
-  tidy(map, w, h, 100); const at = (x, y) => map[y * w + x] >= 100;
-  assert.ok(at(5, 5), "pinhole filled"); assert.ok(!at(12, 9), "a real gap stays"); assert.ok(!at(26, 3) && !at(0, 0), "crumbs dropped"); assert.ok(at(3, 3) && !at(24, 10));
+// A 200x160 film at the model's scale: tooth from x 40, air left of it, a bright filling, and maps that are blurry versions of the truth.
+function film() {
+  const width = 200, height = 160, image = new Uint8Array(width * height), maps = Object.fromEntries(["caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion"].map((k) => [k, new Uint8Array(width * height)]));
+  let seed = 3; const noise = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5, slope = (d) => Math.max(0, Math.min(1, 0.5 - d / 12)) * 230;
+  for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
+    const metal = Math.max(120 - x, x - 160, 40 - y, y - 80), decay = Math.hypot(x - 48, y - 110) - 18;
+    image[p] = (metal < 0 ? 235 : x >= 40 ? 130 : 15) + noise() * 10; maps.tooth[p] = slope(40 - x); maps.filling[p] = Math.max(0, slope(metal + 5) + noise() * 40); maps.caries[p] = slope(decay);
+  }
+  return { image, maps, width, height, factor: 1 };
+}
+const marks = (f, kind) => regions(f.maps[kind], f.width, f.height, 15, 25).map((m) => ({ kind, ...m }));
+
+test("a filling is traced along its real edge, not the model's blurry one", () => {
+  const f = film(), [curve, ...rest] = shapeOf(f, marks(f, "filling")[0]), xs = curve.map((p) => p[0]), ys = curve.map((p) => p[1]); assert.equal(rest.length, 0, "one clean line, no crumbs");
+  for (const [value, wanted] of [[Math.min(...xs), 120], [Math.max(...xs), 160], [Math.min(...ys), 40], [Math.max(...ys), 80]]) assert.ok(Math.abs(value - wanted) < 2, `${value} vs ${wanted}`);
+});
+
+test("a cavity stops at the surface of the tooth", () => {
+  const f = film(), [curve] = shapeOf(f, marks(f, "caries")[0]), left = Math.min(...curve.map((p) => p[0])); assert.ok(left > 38 && left < 43, `${left}`); assert.ok(Math.max(...curve.map((p) => p[0])) > 62);
+});
+
+test("curves run one way round and holes the other", () => {
+  const field = new Float32Array(400); for (let y = 3; y < 16; y++) for (let x = 3; x < 16; x++) field[y * 20 + x] = y > 6 && y < 11 && x > 6 && x < 11 ? 0 : 1;
+  const areas = contours(field, 20, 20, 0.5).map(area).sort((a, b) => a - b); assert.equal(areas.length, 2); assert.ok(areas[0] < -10 && areas[1] > 150);
+});
+
+test("a crown inside a filling joins it, one beside it doesn't", () => {
+  const w = 60, maps = { filling: new Uint8Array(3600), crown: new Uint8Array(3600) }, put = (k, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { maps.filling[y * w + x] = 0; maps.crown[y * w + x] = 0; maps[k][y * w + x] = 200; } };
+  put("filling", 5, 5, 35, 35); put("crown", 12, 12, 22, 22); put("crown", 45, 10, 55, 20);
+  const found = absorb(["filling", "crown"].flatMap((kind) => regions(maps[kind], w, 60, 40, 4).map((m) => ({ kind, ...m }))), maps, w);
+  assert.deepEqual(found.map((m) => [m.kind, m.pixels.length]), [["filling", 900], ["crown", 100]]); assert.equal(maps.filling[15 * w + 15], 200);
 });
 
 test("X-rays are brought to the scale and contrast the model learned", () => {

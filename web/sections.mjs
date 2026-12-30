@@ -1,8 +1,8 @@
 // Outlines of teeth, pulp and canals where a flat section cuts the anatomy fields.
 // A section maps image pixels to voxels: voxel = base + u * du + v * dv (z,y,x). `scale` is each voxel
 // side in pixels, given when that isn't 1, so that du * scale and dv * scale have length 1.
-import { fieldSampler, EDGE } from "./anatomy.mjs?v=20261230g";
-import { outline } from "./view2d.mjs?v=20261230g";
+import { fieldSampler, EDGE } from "./anatomy.mjs?v=20261230h";
+import { outline } from "./view2d.mjs?v=20261230h";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const crossed = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

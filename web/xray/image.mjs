@@ -118,20 +118,20 @@ export function settle(maps) {
   return { ...maps, caries, filling: keep(filling, crown, implant), crown: keep(crown, filling, implant), implant: keep(implant, filling, crown) };
 }
 
-// Fills pinholes in a mark and drops the crumbs around it, so that its outline is one clean line.
-// map: w x h values; the mark is where they reach `level`. Changes map in place.
-export function tidy(map, w, h, level, share = 0.06) {
-  const seen = new Uint8Array(map.length), groups = [];
-  for (let start = 0; start < map.length; start++) if (!seen[start]) {
-    const inside = map[start] >= level, cells = [start]; let edge = false; seen[start] = 1;
-    for (let i = 0; i < cells.length; i++) {
-      const p = cells[i], x = p % w, y = (p - x) / w; if (!x || !y || x === w - 1 || y === h - 1) edge = true;
-      for (const q of [x ? p - 1 : p, x < w - 1 ? p + 1 : p, y ? p - w : p, y < h - 1 ? p + w : p]) if (!seen[q] && map[q] >= level === inside) { seen[q] = 1; cells.push(q); }
-    }
-    groups.push({ inside, edge, cells });
+// The model sometimes calls part of a filling a crown, or the other way round. A mark that mostly borders
+// a bigger one of the other kind joins it. Changes maps and returns the marks that are left.
+export function absorb(found, maps, width) {
+  const kinds = ["filling", "crown"], marks = found.filter((m) => kinds.includes(m.kind)).sort((a, b) => a.pixels.length - b.pixels.length), gone = new Set();
+  for (const small of marks) {
+    const other = kinds[1 - kinds.indexOf(small.kind)], own = new Set(small.pixels); let rim = 0; const touching = new Map(), owner = new Map();
+    for (const m of marks) if (m.kind === other && !gone.has(m) && m.pixels.length > small.pixels.length && m.box[0] <= small.box[2] && m.box[2] >= small.box[0] && m.box[1] <= small.box[3] && m.box[3] >= small.box[1]) for (const p of m.pixels) owner.set(p, m);
+    if (!owner.size) continue;
+    for (const p of small.pixels) for (const q of [p - 1, p + 1, p - width, p + width]) if (!own.has(q)) { rim++; const m = owner.get(q); if (m) touching.set(m, (touching.get(m) || 0) + 1); }
+    const [best, n] = [...touching].sort((a, b) => b[1] - a[1])[0] || []; if (!best || n < rim * 0.5) continue;
+    for (const p of small.pixels) { maps[other][p] = Math.max(maps[other][p], maps[small.kind][p]); maps[small.kind][p] = 0; best.pixels.push(p); }
+    best.peak = Math.max(best.peak, small.peak); best.box = best.box.map((v, i) => (i < 2 ? Math.min : Math.max)(v, small.box[i])); gone.add(small);
   }
-  const largest = groups.reduce((n, g) => g.inside ? Math.max(n, g.cells.length) : n, 0);
-  for (const { inside, edge, cells } of groups) if (cells.length < largest * share && (inside || !edge)) for (const p of cells) map[p] = inside ? level * 0.5 : level * 1.5;
+  return found.filter((m) => !gone.has(m));
 }
 
 // Marks in a 0..255 map, strongest first: {peak 0..1, box, pixels}. Pixels are added from the

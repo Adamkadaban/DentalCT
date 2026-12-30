@@ -1,8 +1,8 @@
 // Runs one tooth-finding model over a prepared volume, entirely on this device.
 // Message in: {model, input: Float32Array (z-scored, model grid), shape, backend, ...}.
 // Out: progress, then {top: Uint32Array}: per voxel best class | second << 8 | P(best) << 16 | P(second) << 24.
-import { tileStarts, tileOwners, edgeFlush } from "./autoseg.mjs?v=20261230g";
-import { requestGpu, createUNet, measureGpu } from "./unet-gpu.mjs?v=20261230g";
+import { tileStarts, tileOwners, edgeFlush } from "./autoseg.mjs?v=20261230h";
+import { requestGpu, createUNet, measureGpu } from "./unet-gpu.mjs?v=20261230h";
 
 const CACHE = "dentalct-models-v1";
 
@@ -57,7 +57,7 @@ async function gpuRunner(bytes, tiles, gentle) {
   }
 }
 async function cpuRunner(bytes, tiles) {
-  const ort = await import("./vendor/ort/ort.webgpu.min.mjs?v=20261230g");
+  const ort = await import("./vendor/ort/ort.webgpu.min.mjs?v=20261230h");
   ort.env.wasm.wasmPaths = new URL("./vendor/ort/", import.meta.url).href;
   // Leaves cores free for the rest of the computer.
   ort.env.wasm.numThreads = cpuThreads();

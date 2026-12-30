@@ -1,7 +1,8 @@
 // Runs the X-ray model on this device. In: {image: Uint8Array (normalised gray), width, height,
 // factor, area, panoramic}. Out: progress, then {maps: {caries, tooth, ...} (0..255, at image resolution), found}.
-import { preshrink, settle, regions } from "./image.mjs?v=20261230g";
-import { MODEL } from "./model.mjs?v=20261230g";
+import { preshrink, settle, regions, absorb } from "./image.mjs?v=20261230h";
+import { shapeOf } from "./shape.mjs?v=20261230h";
+import { MODEL } from "./model.mjs?v=20261230h";
 const CACHE = "dentalct-models-v1", ready = new Map();
 
 async function modelBytes(model) {
@@ -17,7 +18,7 @@ async function modelBytes(model) {
 }
 async function start(model, gpu) {
   const TILE = model.tile;
-  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230g");
+  const ort = await import("../vendor/ort/ort.webgpu.min.mjs?v=20261230h");
   ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href; ort.env.logLevel = "error";
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 2)) : 1;
   const bytes = new Uint8Array(await modelBytes(model));
@@ -52,8 +53,14 @@ onmessage = async ({ data }) => {
       for (let y = ay; y < by; y++) for (let x = ax; x < bx; x++) { const u = (x - ax + 0.5) * factor - 0.5, v = (y - ay + 0.5) * factor - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j; map[y * width + x] = Math.round((value(i, j) * (1 - a) + value(i + 1, j) * a) * (1 - b) + (value(i, j + 1) * (1 - a) + value(i + 1, j + 1) * a) * b); }
       return map;
     });
-    const maps = settle(Object.fromEntries(MODEL.maps.map((name, c) => [name, out[c]]))), found = [];
+    const maps = settle(Object.fromEntries(MODEL.maps.map((name, c) => [name, out[c]]))); let found = [];
     for (const kind of Object.keys(MODEL.kinds)) for (const mark of regions(maps[kind], width, height, MODEL.low * 255, 25 / factor ** 2)) found.push({ kind, ...mark });
+    if (!data.panoramic) found = absorb(found, maps, width); // panoramics were scored without this
+    found = found.filter((mark) => {
+      const { edge, size } = MODEL.kinds[mark.kind], map = maps[mark.kind], level = Math.max(MODEL.low * 255, mark.peak * 255 * edge); let count = 0; for (const p of mark.pixels) if (map[p] >= level) count++;
+      mark.size = count * factor ** 2; if (mark.size < size) return false;
+      mark.curves = shapeOf({ image, maps, width, height, factor }, mark); delete mark.pixels; return mark.curves.length > 0;
+    });
     postMessage({ phase: "done", maps, found, provider: session.provider }, Object.values(maps).map((m) => m.buffer));
   } catch (error) { postMessage({ phase: "error", message: String(error?.message || error) }); }
 };

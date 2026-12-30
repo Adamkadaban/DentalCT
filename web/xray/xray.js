@@ -1,13 +1,13 @@
-import { View2D, outline } from "../view2d.mjs?v=20261230g";
-import { decodeTiff, decodeBitmap, normalise, readingPlan, tidy } from "./image.mjs?v=20261230g";
-import { MODEL } from "./model.mjs?v=20261230g";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230g";
+import { View2D, outline } from "../view2d.mjs?v=20261230h";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan } from "./image.mjs?v=20261230h";
+import { MODEL } from "./model.mjs?v=20261230h";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230h";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
 
 const status = (message = "", error = false) => { $("#status").textContent = message; $("#status").classList.toggle("error", error); };
-const visible = (kind) => !S.clean && $(`#show-${kind}`).checked, toCheck = (f) => !!KINDS[f.kind].range;
+const visible = (kind) => !S.clean && $(`#show-${kind}`).checked, toCheck = (f) => !!KINDS[f.kind].range, weak = (f) => f.kind === "caries" && f.peak < 0.35, METAL = ["filling", "crown", "implant"];
 // The slider runs from the strictest to the loosest useful setting.
 const threshold = (kind, film) => { const { range, show } = { ...KINDS[kind], ...film.plan.panoramic && KINDS[kind].panoramic }; return range ? range[0] * (range[1] / range[0]) ** ($("#sensitivity").value / 100) : show; };
 const passing = (film) => film.found?.filter((f) => f.peak >= threshold(f.kind, film)) || [];
@@ -32,17 +32,32 @@ const view = new View2D($("#image"), {
     view.inImageSpace(context, (px) => {
       context.lineJoin = "round";
       if ($("#show-teeth").checked && !S.clean) { film.teethPath ||= outline(film.maps.tooth, film.width, film.height, 127.5, 0.5, 0.5); if (film.teethPath) { context.strokeStyle = TEETH; context.lineWidth = 1.25 * px; context.stroke(film.teethPath); } }
-      for (const f of shown(film).reverse()) { // things to check end up on top
-        const on = f === S.picked || f === S.hovered, { color } = KINDS[f.kind], check = toCheck(f); context.setLineDash(f.kind === "caries" && f.peak < 0.35 ? [5 * px, 4 * px] : []);
-        if (check || on) { context.strokeStyle = "rgba(0,0,0,.55)"; context.lineWidth = 4.5 * px; context.stroke(f.path); }
-        context.strokeStyle = on ? "#fff" : color; context.lineWidth = (check ? 2 : 1.75) * px; context.stroke(f.path);
+      const lit = (f) => f === S.picked || f === S.hovered, marks = shown(film).reverse().sort((a, b) => lit(a) - lit(b)); // things to check end up on top
+      const metal = new Path2D(); metal.rect(0, 0, film.width, film.height); for (const f of passing(film)) if (METAL.includes(f.kind)) metal.addPath(f.path);
+      for (const f of marks) {
+        const on = lit(f), { color } = KINDS[f.kind], check = toCheck(f), faint = weak(f); context.setLineDash(faint ? [4 * px, 3 * px] : []);
+        const width = on ? 2.5 : check && !faint ? 1.75 : 1.5;
+        context.save(); if (check) context.clip(metal, "evenodd"); // shading would dull the metal
+        if (check || on) { context.strokeStyle = `rgba(0,0,0,${on ? 0.6 : 0.4})`; context.lineWidth = (width + 1.75) * px; context.stroke(f.path); }
+        if (check && !on && !faint && !maybeFilling(film, f)) { context.globalAlpha = 0.12; context.fillStyle = color; context.fill(f.path, "evenodd"); }
+        context.restore(); context.strokeStyle = color; context.lineWidth = width * px; context.stroke(f.path);
       }
       context.setLineDash([]);
     });
-    shown(film).forEach((f, i) => {
+    // Numbers sit just outside their own mark, on whichever side is free.
+    const taken = [], list = shown(film), [w, h] = view.size, inside = (f, x, y) => { const [u, v] = view.toImage(x, y), [a, b, c, d] = f.box; return u > a && u < c && v > b && v < d && context.isPointInPath(f.path, u, v); };
+    list.forEach((f, i) => {
       const on = f === S.picked || f === S.hovered, words = toCheck(f) ? `${i + 1}` : on ? KINDS[f.kind].one : ""; if (!words) return;
-      const [x, y] = view.toScreen(f.box[2], f.box[1]), [left, bottom] = view.toScreen(f.box[0], f.box[3]), [w, h] = view.size; if (left > w || x < 0 || y > h || bottom < 0) return; // zoomed past it
-      view.text(context, words, x + 4, y - 4, { color: on ? "#fff" : KINDS[f.kind].color, font: "700 13px system-ui, sans-serif" });
+      const [left, top] = view.toScreen(f.box[0], f.box[1]), [right, bottom] = view.toScreen(f.box[2], f.box[3]); if (left > w || right < 0 || top > h || bottom < 0) return; // zoomed past it
+      if (!toCheck(f)) { view.text(context, words, right + 6, top - 4, { color: "#fff", font: "600 13px system-ui, sans-serif" }); return; }
+      const R = 9, spots = [[1, -1], [-1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [1, 0], [-1, 0]].map(([dx, dy]) => {
+        const far = f.curves[0].reduce((best, p) => p[0] * dx + p[1] * dy > best[0] * dx + best[1] * dy ? p : best), [x, y] = view.toScreen(...far), n = Math.hypot(dx, dy); return [x + dx / n * (R + 5), y + dy / n * (R + 5)];
+      });
+      context.save(); context.setTransform(1, 0, 0, 1, 0, 0);
+      const free = ([x, y]) => x > R && y > R && x < w - R && y < h - R && taken.every(([a, b]) => Math.hypot(a - x, b - y) > 2 * R + 2) && list.every((o) => !inside(o, x, y)), spot = spots.find(free) || spots[0].map((v, k) => Math.max(R + 1, Math.min((k ? h : w) - R - 1, v)));
+      context.restore(); taken.push(spot); const [x, y] = spot, { color } = KINDS[f.kind];
+      context.beginPath(); context.arc(x, y, R, 0, 2 * Math.PI); context.fillStyle = on ? color : "rgba(15,18,22,.88)"; context.fill(); context.lineWidth = 1.25; context.strokeStyle = color; context.stroke();
+      context.font = "700 11px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle"; context.fillStyle = on ? "#14100a" : color; context.fillText(words, x, y + 0.5);
     });
   },
 });
@@ -62,22 +77,10 @@ function maybeFilling(film, f) {
   const reach = 85 / film.plan.factor, [a, b, c, d] = f.box;
   return passing(film).some((r) => r.kind === "root_filling" && r.box[0] < c && r.box[2] > a && Math.max(r.box[1] - d, b - r.box[3]) < reach);
 }
-// Outline at a share of the finding's own peak, so strong and faint ones both hug what the model saw.
-function shape(film, f) {
-  const map = film.maps[f.kind], [x0, y0, x1, y1] = f.box, w = x1 - x0, h = y1 - y0, part = new Float32Array(w * h);
-  for (const p of f.pixels) part[(Math.floor(p / film.width) - y0) * w + p % film.width - x0] = map[p];
-  const level = Math.max(MODEL.low * 255, f.peak * 255 * KINDS[f.kind].edge);
-  for (let n = Math.round((toCheck(f) ? 5 : 1.5) / film.plan.factor ** 2) + 1; n > 0; n--) soften(part, w, h); // real edges are smooth; the map's aren't
-  tidy(part, w, h, level); soften(part, w, h);
-  const path = outline(part, w, h, level, x0 + 0.5, y0 + 0.5);
-  let [a, b, c, d] = [x1, y1, x0, y0], size = 0; for (const p of f.pixels) if (map[p] >= level) { size++; const x = p % film.width, y = (p - x) / film.width; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x + 1); d = Math.max(d, y + 1); }
-  f.box = [a, b, c, d]; f.size = size * film.plan.factor ** 2; // of the outline
-  return path;
-}
-function soften(map, w, h) {
-  for (const [step, along, lines, next] of [[1, w, h, w], [w, h, w, 1]]) for (let l = 0; l < lines; l++) {
-    let before = map[l * next]; for (let i = 0, p = l * next; i < along; i++, p += step) { const now = map[p]; map[p] = (before + 2 * now + (i + 1 < along ? map[p + step] : now)) / 4; before = now; }
-  }
+function shape(f) {
+  const path = new Path2D(), xs = f.curves.flatMap((c) => c.map((p) => p[0])), ys = f.curves.flatMap((c) => c.map((p) => p[1]));
+  for (const curve of f.curves) { curve.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y)); path.closePath(); }
+  f.box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; return path;
 }
 function hover(f) { if (f === S.hovered) return; S.hovered = f; for (const row of $("#findings").children) row.firstChild.classList.toggle("hover", !!f && row.mark === f); view.draw(); }
 function pick(f, zoom = true) {
@@ -88,8 +91,9 @@ function pick(f, zoom = true) {
 }
 function row(film, f, number) {
   const item = document.createElement("li"), button = document.createElement("button"), thumb = document.createElement("canvas"), text = document.createElement("div"), title = document.createElement("b"), note = document.createElement("span");
-  const [a, b, c, d] = f.box, side = Math.max(c - a, d - b) * 1.2 + film.width * 0.05; thumb.width = thumb.height = 120;
-  const context = thumb.getContext("2d"); context.scale(120 / side, 120 / side); context.translate(-(a + c - side) / 2, -(b + d - side) / 2); context.drawImage(view.image, 0, 0); context.strokeStyle = KINDS[f.kind].color; context.lineWidth = side / 45; context.stroke(f.path);
+  const [a, b, c, d] = f.box, side = Math.max(c - a, d - b) * 1.2 + film.width * 0.05, within = (v, size) => size > side ? Math.max(side / 2, Math.min(size - side / 2, v)) : size / 2, cx = within((a + c) / 2, film.width), cy = within((b + d) / 2, film.height); thumb.width = thumb.height = 120;
+  const context = thumb.getContext("2d"); context.scale(120 / side, 120 / side); context.translate(side / 2 - cx, side / 2 - cy); context.drawImage(view.image, 0, 0); context.lineJoin = "round"; if (weak(f)) context.setLineDash([side / 12, side / 18]);
+  for (const [color, width] of [["rgba(0,0,0,.45)", 16], [KINDS[f.kind].color, 28]]) { context.strokeStyle = color; context.lineWidth = side / width; context.stroke(f.path); }
   const x = (a + c) / 2 / film.width, y = (b + d) / 2 / film.height; const either = maybeFilling(film, f); title.textContent = `${number}. ${either ? "Filling or cavity" : KINDS[f.kind].one}`;
   note.textContent = `${y < 0.5 ? "Upper" : "Lower"} ${x < 0.4 ? "left" : x > 0.6 ? "right" : "middle"}${either ? ", above a root canal" : f.kind === "caries" && !film.plan.panoramic ? `, ${MODEL.strength(f.peak).toLowerCase()} signal` : ""}`;
   text.append(title, note); button.append(thumb, text); button.setAttribute("aria-pressed", String(f === S.picked)); item.mark = f; item.append(button);
@@ -126,7 +130,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261230g", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261230h", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -137,8 +141,8 @@ function read(film) {
       if (data.phase === "done") {
         const { maps, found, provider } = data; Object.assign(film, { maps, provider, reading: false });
         let covered = 0; for (const v of maps.tooth) if (v > 127) covered++; film.hasTeeth = covered > maps.tooth.length * 0.01;
-        for (const f of found) f.path = shape(film, f);
-        film.found = found.filter((f) => f.path && f.size >= KINDS[f.kind].size); render(); resolve();
+        for (const f of found) f.path = shape(f);
+        film.found = found; render(); resolve();
       }
     };
     worker.postMessage({ image: film.image, width: film.width, height: film.height, ...film.plan, gpu: new URLSearchParams(location.search).get("gpu") !== "off" });
@@ -155,9 +159,11 @@ async function openFiles(files) {
     try {
       const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer()), tiff = (head[0] === 0x49 && head[1] === 0x49 && head[2] === 42) || (head[0] === 0x4d && head[1] === 0x4d && head[3] === 42);
       if (["zip", "nifti", "gzip"].includes(kindOf(head, file.name))) throw new Error("it isn't a single X-ray. 3D scans open on the CT page");
-      const { width, height, gray, panoramic } = tiff ? await decodeTiff(await file.arrayBuffer()) : isDicom(head) ? await readXray(new Uint8Array(await file.arrayBuffer())) : await decodeBitmap(file);
-      if (width < 200 || height < 200 || width * height > 6e7) throw new Error("the image is too small or too large");
-      const film = { name: file.name, width, height, image: normalise(gray), plan: readingPlan(width, height, panoramic) }; S.films.push(film);
+      const full = tiff ? await decodeTiff(await file.arrayBuffer()) : isDicom(head) ? await readXray(new Uint8Array(await file.arrayBuffer())) : await decodeBitmap(file);
+      if (full.width < 200 || full.height < 200 || full.width * full.height > 6e7) throw new Error("the image is too small or too large");
+      // Phone photos have far more pixels than any X-ray; more than this only costs time.
+      const { image, width, height } = preshrink(normalise(full.gray), full.width, full.height, Math.max(full.width, full.height) > 4800 ? 0.5 : 1);
+      const film = { name: file.name, width, height, image, plan: readingPlan(width, height, full.panoramic) }; S.films.push(film);
       $("#drop").hidden = true; $("#workspace").hidden = $("#open").hidden = false; thumbnail(film);
       if (!first) select(first = film);
       S.queue = S.queue.then(() => read(film));
