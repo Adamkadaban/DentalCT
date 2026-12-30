@@ -1,7 +1,7 @@
-import { View2D, outline } from "../view2d.mjs?v=20261230j";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, looksPanoramic } from "./image.mjs?v=20261230j";
-import { MODEL } from "./model.mjs?v=20261230j";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230j";
+import { View2D, outline } from "../view2d.mjs?v=20261230k";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, looksPanoramic } from "./image.mjs?v=20261230k";
+import { MODEL } from "./model.mjs?v=20261230k";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230k";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -9,7 +9,7 @@ const S = { films: [], current: null, picked: null, hovered: null, worker: null,
 const status = (message = "", error = false) => { $("#status").textContent = message; $("#status").classList.toggle("error", error); };
 const visible = (kind) => !S.clean && $(`#show-${kind}`).checked, toCheck = (f) => !!KINDS[f.kind].range, weak = (f) => f.kind === "caries" && f.peak < 0.35, METAL = ["filling", "crown", "implant"];
 // The slider runs from the strictest to the loosest useful setting.
-const threshold = (kind, film) => { const { range, show } = { ...KINDS[kind], ...film.plan.panoramic && KINDS[kind].panoramic }; return range ? range[0] * (range[1] / range[0]) ** ($("#sensitivity").value / 100) : show; };
+const threshold = (kind, film) => { const { range, show } = { ...KINDS[kind], ...film.plan.panoramic && KINDS[kind].panoramic }; if (!range) return show; const at = $("#sensitivity").value / 50, i = at < 1 ? 0 : 1; return range[i] * (range[i + 1] / range[i]) ** (at - i); };
 const passing = (film) => film.found?.filter((f) => f.peak >= threshold(f.kind, film)) || [];
 // What is on the picture now, things to check first. Their place in the list is their number.
 const shown = (film) => passing(film).filter((f) => visible(f.kind)).sort((a, b) => toCheck(b) - toCheck(a));
@@ -130,7 +130,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261230j", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261230k", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -153,7 +153,7 @@ function thumbnail(film) {
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
 let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261230j").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then((b) => new Float32Array(b)).catch((error) => { kindFile = null; throw error; });
+const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261230k").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then((b) => new Float32Array(b)).catch((error) => { kindFile = null; throw error; });
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {

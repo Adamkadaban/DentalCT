@@ -6,12 +6,12 @@ export const MODEL = {
   mean: 0.45, std: 0.25,
   maps: ["caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion"], // in output order
   low: 0.06, // marks weaker than this are noise
-  // range: the sensitivity slider, strictest to loosest; its middle is the tested setting. show: a fixed
+  // range: the sensitivity slider at its strictest, middle (the tested setting) and loosest. show: a fixed
   // one. edge: where the outline runs, as a share of the peak. size: the smallest outline worth showing, in pixels at the model's scale. panoramic: the same, where
   // panoramics need other settings. From SETTINGS in evaluate.py.
   kinds: {
-    caries: { one: "Possible cavity", many: "Possible cavities", color: "#ff9d45", edge: 0.5, range: [0.7, 0.175], size: 50, panoramic: { range: [0.8, 0.313] } },
-    lesion: { one: "Dark area at a root tip", many: "Dark areas at root tips", color: "#ff6f91", edge: 0.5, range: [0.9, 0.711], size: 200, panoramic: { range: [0.7, 0.229] } },
+    caries: { one: "Possible cavity", many: "Possible cavities", color: "#ff9d45", edge: 0.5, range: [0.8, 0.35, 0.1], size: 50, panoramic: { range: [0.8, 0.5, 0.2] } },
+    lesion: { one: "Dark area at a root tip", many: "Dark areas at root tips", color: "#ff6f91", edge: 0.5, range: [0.9, 0.8, 0.5], size: 200, panoramic: { range: [0.7, 0.4, 0.2] } },
     filling: { one: "Filling", many: "Fillings", color: "#6fb5ff", edge: 0.7, show: 0.6, size: 200 },
     crown: { one: "Crown or bridge", many: "Crowns and bridges", color: "#b9a0ff", edge: 0.7, show: 0.6, size: 200 },
     root_filling: { one: "Root canal filling", many: "Root canal fillings", color: "#7fd9a4", edge: 0.7, show: 0.7, size: 200 },
