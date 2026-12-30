@@ -1,0 +1,27 @@
+{
+  "file": "pulp.onnx",
+  "sha256": "fcb3ea513802c1f636c0c26d103039ce47b4d47b7631e7e23e935296c7b35e27",
+  "bytes": 61630423,
+  "patch_size_zyx": [
+    80,
+    160,
+    192
+  ],
+  "spacing_mm": [
+    0.30000001192092896,
+    0.30000001192092896,
+    0.30000001192092896
+  ],
+  "normalization": [
+    "ZScoreNormalization"
+  ],
+  "labels": {
+    "0": "background",
+    "1": "pulp"
+  },
+  "source": {
+    "folder": "model",
+    "fold": "all",
+    "checkpoint": "checkpoint_best.pth"
+  }
+}

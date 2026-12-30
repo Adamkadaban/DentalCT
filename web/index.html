@@ -1,53 +1,142 @@
-<!doctype html><html><head><meta charset="utf-8"><title>DentalCT — static</title>
-<style>
-:root{--bg:#0b0d10;--pan:#13171c;--line:#222a33;--accent:#6cb6ff}
-*{box-sizing:border-box}body{margin:0;font:13px system-ui;background:var(--bg);color:#cdd6e0;height:100vh;display:flex;flex-direction:column}
-button{background:#1b222b;color:#cdd6e0;border:1px solid var(--line);border-radius:4px;padding:3px 9px;cursor:pointer}
-button.on{background:var(--accent);color:#000;border-color:var(--accent)}
-.bar{display:flex;gap:10px;align-items:center;padding:6px 14px;background:#0f1217;border-bottom:1px solid var(--line)}
-.tabs{display:flex;gap:6px;padding:5px 14px;background:#0f1217;border-bottom:1px solid var(--line)}
-.tab.on{background:var(--accent);color:#000;border-color:var(--accent)} .tabs .mono{margin-left:auto;color:#6b7480}
-.mono{font-family:ui-monospace,monospace} label{font-size:12px} input[type=range]{vertical-align:middle}
-#grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;background:#000;min-height:0}
-.pane{position:relative;overflow:hidden;display:flex;flex-direction:column}.head{font-size:11px;padding:2px 6px;color:#9aa3ad}
-.pane canvas{flex:1;width:100%;min-height:0;object-fit:contain;background:#000}
-.pane .sl{width:96%;margin:4px auto 6px;height:14px;accent-color:var(--accent)}
-#grid.max .pane{display:none}#grid.max .pane.big{display:flex}
-#drop{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
-#drop h1{font-weight:600;font-size:26px;margin:0}#drop .sub{color:#9aa3ad;font-size:14px;margin:0 0 18px;max-width:420px;text-align:center;line-height:1.5}
-#drop .z{border:1px dashed var(--line);border-radius:10px;padding:44px 70px;text-align:center;cursor:pointer;color:#c8ced6}#drop .z:hover{border-color:var(--accent);color:#fff}
-#drop .meta{color:#6b7480;font-size:12px;text-align:center;margin:0;line-height:1.7}#drop .meta a{color:#8a93a0}
-body:not(.loaded) .bar, body:not(.loaded) .tabs{display:none}
-#bar2{width:60%;height:6px;background:#222;border-radius:3px;overflow:hidden;display:none}#bar2 i{display:block;height:100%;width:0;background:var(--accent)}
-</style></head><body>
-<div class="bar">
-  <b>DentalCT</b><span class="mono" id="info">upload a CS 3D zip</span>
-  <label>WC <input id="wc" type="range" min="-1000" max="4000" value="1048"></label>
-  <label>WW <input id="ww" type="range" min="1" max="6000" value="4096"></label>
-  <label>Slab <input id="thk" type="range" min="1" max="40" value="1"></label>
-  <button data-wc="1048" data-ww="4096">Bone</button><button data-wc="400" data-ww="1500">Soft</button><button data-wc="2000" data-ww="4000">Teeth</button>
-</div>
-<div class="tabs">
-  <button class="tab on" data-tab="review">Review</button><button class="tab" data-tab="curved">Curved</button>
-  <button class="tab" data-tab="custom">Custom</button><button class="tab" data-tab="oblique">Oblique</button>
-  <span class="mono" id="note">scroll/slider=slice · drag=W/L · click=crosshair</span>
-</div>
-<div id="drop"><h1>DentalCT</h1>
-  <p class="sub">Tri-planar MPR and 3D viewer for Carestream CS 3D Imaging exports.</p>
-  <div class="z">Drop a CS 3D <b>.zip</b> here, or click to choose<input id="file" type="file" accept=".zip" hidden></div><div id="bar2"><i></i></div>
-  <p class="meta">Decoded in your browser. Nothing is uploaded.<br>
-  <a href="https://github.com/Adamkadaban/DentalCT">github.com/Adamkadaban/DentalCT</a></p></div>
-<div id="pano" style="display:none;flex:1;text-align:center;background:#000;overflow:auto"><canvas id="pc" style="max-width:98%;margin-top:8px"></canvas></div>
-<div id="custom" style="display:none;flex:1;background:#000;flex-direction:column;align-items:center;overflow:auto">
-  <canvas id="cp" style="width:62%;max-height:38vh;margin-top:6px"></canvas>
-  <input id="cspos" type="range" min="0" max="100" value="50" style="width:62%">
-  <canvas id="cc" style="max-height:42vh;image-rendering:pixelated"></canvas></div>
-<div id="oblique" style="display:none;flex:1;background:#000;flex-direction:column;align-items:center"><canvas id="oc" style="max-height:72vh;margin-top:8px"></canvas>
-  <div style="display:flex;gap:14px;padding:6px">Az<input id="az" type="range" min="-180" max="180" value="0">El<input id="el" type="range" min="-90" max="90" value="0">D<input id="od" type="range" min="-200" max="200" value="0"></div></div>
-<div id="grid" style="display:none">
-  <div class="pane" data-plane="axial"><div class="head">axial <span class="lbl"></span></div><canvas></canvas><input class="sl" type="range" min="0" value="0"></div>
-  <div class="pane" data-plane="coronal"><div class="head">coronal <span class="lbl"></span></div><canvas></canvas><input class="sl" type="range" min="0" value="0"></div>
-  <div class="pane" data-plane="sagittal"><div class="head">sagittal <span class="lbl"></span></div><canvas></canvas><input class="sl" type="range" min="0" value="0"></div>
-  <div class="pane" data-plane="3d"><div class="head">3D · <button id="d3mode">Bone</button></div><canvas></canvas></div>
-</div>
-<script type="module" src="./app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0c0e11">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+  <title>DentalCT</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./app.css?v=20261230e">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">DentalCT</a>
+    <nav class="tabs" id="site"><a href="./" aria-current="page">CT</a><a href="./xray/">X-ray</a></nav>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="View" hidden>
+      <button role="tab" data-tab="review" aria-selected="true" aria-controls="review">Review</button>
+      <button role="tab" data-tab="panoramic" aria-selected="false" aria-controls="panoramic" tabindex="-1">Panoramic</button>
+      <button role="tab" data-tab="oblique" aria-selected="false" aria-controls="oblique" tabindex="-1">Oblique</button>
+    </nav>
+    <div class="session"><span id="info"></span><span id="status" role="status" aria-live="polite"></span></div>
+    <div class="tools" id="tools" hidden>
+      <button id="layout" class="tool" aria-pressed="false" title="Four equal panes"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 3.5h13v13h-13zM10 3.5v13M3.5 10h13"/></svg><span>Grid</span></button>
+      <button id="ruler" class="tool" aria-pressed="false" title="Measure (M)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 13.5 13.5 3 17 6.5 6.5 17zM6 10.500l1.5 1.500M8.5 8l2.200 2.200M11 5.500l1.5 1.5"/></svg><span>Ruler</span></button>
+      <button id="clear-rulers" class="tool" hidden>Clear rulers</button>
+      <details class="menu" id="window-menu">
+        <summary class="tool" title="Contrast (or right-drag a slice)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path class="solid" d="M10 3.500a6.5 6.5 0 0 1 0 13z"/></svg><span>Contrast</span></summary>
+        <div class="menu-body">
+          <div class="segmented" role="group" aria-label="Contrast presets"><button data-wc="1048" data-ww="4096">Default</button><button data-wc="700" data-ww="2400">Bone</button><button data-wc="1500" data-ww="3000">Teeth</button><button data-wc="200" data-ww="1400">Soft</button></div>
+          <label>Level <input id="wc" type="range" min="-1000" max="4000" value="1048"><output id="wc-value">1048</output></label>
+          <label>Width <input id="ww" type="range" min="1" max="6000" value="4096"><output id="ww-value">4096</output></label>
+        </div>
+      </details>
+      <details class="menu" id="help-menu">
+        <summary class="tool" title="Mouse, touch and keys"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M8 8.2a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.3M10 13.6v.1"/></svg><span>Help</span></summary>
+        <div class="menu-body help">
+          <h3>Slices</h3>
+          <dl><dt>Scroll</dt><dd>Change slice</dd><dt>Click or drag</dt><dd>Move the crosshair in all views</dd><dt>Double-click</dt><dd>Select a tooth</dd><dt>Right-drag</dt><dd>Brightness and contrast</dd><dt>Ctrl + scroll</dt><dd>Zoom</dd><dt>Shift-drag</dt><dd>Move the image</dd></dl>
+          <h3>3D</h3>
+          <dl><dt>Drag</dt><dd>Turn</dd><dt>Scroll</dt><dd>Zoom</dd><dt>Right-drag</dt><dd>Move</dd><dt>Click</dt><dd>Select a tooth</dd></dl>
+          <h3>Keys</h3>
+          <dl><dt>N, P</dt><dd>Next, previous tooth</dd><dt>Esc</dt><dd>Clear the selection</dd><dt>F</dt><dd>Fit the 3D view</dd><dt>M</dt><dd>Ruler</dd><dt>O</dt><dd>Tooth outlines</dd></dl>
+        </div>
+      </details>
+    </div>
+    <button id="open" hidden>Open…</button>
+    <input id="file" type="file" multiple hidden>
+    <input id="folder" type="file" webkitdirectory hidden>
+    <progress id="progress" max="1" value="0" aria-label="Opening the scan" hidden></progress>
+  </header>
+
+  <section id="drop">
+    <div class="pitch">
+      <h1>See your dental CT in 3D</h1>
+      <p class="lede">Labels the teeth, pulp and nerve canal. Runs in your browser, so your scan never leaves this device.</p>
+      <div class="row"><button id="choose" class="primary">Open scan…</button><button id="choose-folder">Open folder…</button></div>
+      <p class="hint">Or drop it here. DICOM (.zip, folder or files), NIfTI, NRRD or MetaImage.</p>
+      <p id="pending-results" class="pending" hidden>Results ready. Now open the scan.</p>
+      <p class="links"><a href="https://github.com/Adamkadaban/DentalCT" target="_blank" rel="noopener noreferrer">Source</a></p>
+    </div>
+    <figure id="showcase" data-show="teeth">
+      <div class="stage"><img data-for="bone" src="./img/bone.webp" width="966" height="740" alt="Jaw bone and teeth rendered from a CT scan"><img data-for="teeth" src="./img/teeth.webp" width="966" height="740" alt="The same scan with the bone see-through, showing whole teeth and the nerve canal"><img data-for="pulp" src="./img/pulp.webp" width="966" height="740" alt="The same scan with see-through teeth, showing the pulp inside"></div>
+      <div class="segmented" role="group" aria-label="Example"><button data-example="bone" aria-pressed="false">Bone</button><button data-example="teeth" aria-pressed="true">Teeth</button><button data-example="pulp" aria-pressed="false">Pulp</button></div>
+      <figcaption>Example scan: <a href="https://doi.org/10.6084/m9.figshare.28505276" target="_blank" rel="noopener noreferrer">MMDental</a>, CC BY 4.0</figcaption>
+    </figure>
+  </section>
+
+  <main id="workspace" hidden>
+    <div class="segmented" id="switcher" role="group" aria-label="View shown"><button data-show="3d" aria-pressed="true">3D</button><button data-show="axial" aria-pressed="false">Axial</button><button data-show="coronal" aria-pressed="false">Coronal</button><button data-show="sagittal" aria-pressed="false">Sagittal</button></div>
+    <div id="views">
+      <p id="hint" hidden></p>
+      <div id="review" role="tabpanel" data-main="3d">
+        <section class="pane" data-plane="3d" aria-label="3D view">
+          <div id="scene"><canvas id="volume-canvas" tabindex="0" aria-label="3D view. Drag to turn, scroll to zoom, right-drag to move. Click a tooth to select it. Arrow keys turn; number keys 1 to 6 pick a side."></canvas><div id="scene-message" role="status"></div></div>
+          <div class="overlay top-left">
+            <div class="segmented" id="looks" role="group" aria-label="What the 3D view shows">
+              <button data-look="bone" aria-pressed="true">Bone</button><button data-look="teeth" aria-pressed="false" class="needs-teeth">Teeth</button><button data-look="pulp" aria-pressed="false" class="needs-teeth needs-pulp">Pulp</button><button data-look="xray" aria-pressed="false" title="Brightest point along each line of sight">X-ray</button>
+            </div>
+            <div class="segmented needs-teeth" role="group" aria-label="Jaws shown"><button id="upper" aria-pressed="true">Upper</button><button id="lower" aria-pressed="true">Lower</button></div>
+          </div>
+          <div class="overlay bottom-left"><p id="cut-note" hidden>Gray: edge of the scan</p><div class="segmented" role="group" aria-label="Camera"><button data-view="right">Right</button><button data-view="front">Front</button><button data-view="left">Left</button><button data-view="top">Top</button><button data-view="bottom">Bottom</button><button id="fit" title="Fit the selection or the whole scan (F)">Fit</button></div></div>
+          <button class="enlarge" aria-label="Show 3D large"></button>
+        </section>
+        <section class="pane slice" data-plane="axial" aria-label="Axial slice"></section>
+        <section class="pane slice" data-plane="coronal" aria-label="Coronal slice"></section>
+        <section class="pane slice" data-plane="sagittal" aria-label="Sagittal slice"></section>
+      </div>
+
+      <div id="panoramic" role="tabpanel" hidden>
+        <section class="pane pano"><canvas id="pc" tabindex="0" aria-label="Panoramic. Click or drag to move the cross-sections; arrow keys step."></canvas><label class="overlay" id="slab-control">Thickness <input id="slab" type="range" min="1" max="20" step="1" value="3"><output id="slab-value">3 mm</output></label></section>
+        <div class="strip-head"><b>Cross-sections</b><span id="cross-detail"></span>
+          <label>Spacing <select id="spacing"><option value="1">1 mm</option><option value="2" selected>2 mm</option><option value="3">3 mm</option></select></label></div>
+        <div id="strip"></div>
+      </div>
+
+      <div id="oblique" role="tabpanel" hidden>
+        <section class="pane"><canvas id="oc" tabindex="0" aria-label="Oblique slice"></canvas></section>
+        <div class="oblique-controls"><b id="oblique-about"></b><label>Turn <input id="az" type="range" min="-180" max="180" value="0"><output id="az-value">0°</output></label><label>Tilt <input id="el" type="range" min="-90" max="90" value="0"><output id="el-value">0°</output></label><label>Depth <input id="od" type="range" min="-40" max="40" step="0.25" value="0"><output id="od-value">0.0 mm</output></label><button id="reset-plane">Reset</button></div>
+      </div>
+    </div>
+
+    <aside id="panel" aria-label="Teeth">
+      <section id="finder" hidden>
+        <h2 id="finder-title">Find teeth</h2>
+        <p id="finder-text" aria-live="polite"></p>
+        <progress id="finder-progress" max="1" value="0"></progress>
+        <div class="row"><button id="finder-action" class="primary" hidden></button><button id="finder-other" class="link" hidden></button><button id="finder-open" class="link" hidden>Open results…</button><button id="finder-cancel" class="link" hidden>Cancel</button></div>
+      </section>
+      <section id="chart-section" class="needs-teeth">
+        <div class="chart-ends" aria-hidden="true"><span>Patient’s right</span><span>Patient’s left</span></div>
+        <div id="chart" role="group" aria-label="Teeth found in this scan"></div>
+      </section>
+      <section id="tooth-card" class="needs-teeth">
+        <div class="card-head"><div><h2 id="tooth-name" aria-live="polite"></h2><p id="tooth-sub"></p></div><div class="stepper"><button id="previous-tooth" aria-label="Previous tooth (P)">‹</button><button id="next-tooth" aria-label="Next tooth (N)">›</button></div></div>
+        <dl id="facts"></dl>
+        <p id="tooth-note"></p>
+        <div class="row" id="tooth-actions"><label class="check" id="isolate-row"><input id="isolate" type="checkbox" checked> Hide other teeth</label><button id="clear-selection" class="link">Clear selection</button></div>
+      </section>
+      <section class="needs-teeth">
+        <h3>Show on slices</h3>
+        <label class="check"><input id="show-outlines" type="checkbox" checked><i class="key outline"></i> Teeth <kbd>O</kbd></label>
+        <label class="check"><input id="show-pulp" type="checkbox"><i class="key pulp"></i> Pulp <span id="pulp-state"></span></label>
+        <label class="check"><input id="show-canal" type="checkbox" checked><i class="key canal"></i> Nerve canal</label>
+        <label class="check" id="tracing-row"><input id="show-tracing" type="checkbox" checked><i class="key tracing"></i> Nerve canal, from Carestream</label>
+        <label class="check" id="follow-row"><input id="follow" type="checkbox" checked> Zoom to the tooth</label>
+      </section>
+      <section class="needs-teeth" id="ghost-section">
+        <h3>3D opacity</h3>
+        <label class="slide">Bone <input id="context" type="range" min="0" max="100" value="25"></label>
+        <label class="slide">Teeth <input id="shell" type="range" min="10" max="100" value="100"></label>
+      </section>
+      <footer>
+        <p id="safety-note"></p>
+        <p class="row"><button id="save-results" class="link" hidden title="Reopen these results on any computer">Save results…</button><button id="clear-saved" class="link" title="Results and models kept in this browser">Clear saved data</button></p>
+        <details id="about"><summary>Sources</summary><p id="sources"></p></details>
+      </footer>
+    </aside>
+  </main>
+  <script type="module" src="./app.js?v=20261230e"></script>
+</body>
+</html>
