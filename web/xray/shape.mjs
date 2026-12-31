@@ -17,32 +17,38 @@ const METAL = ["filling", "crown", "implant"], MARGIN = 30;
 
 function blur(field, w, h, sigma) {
   if (sigma < 0.3) return field;
-  const reach = Math.ceil(sigma * 2.5), kernel = Float32Array.from({ length: 2 * reach + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / (2 * sigma * sigma))), total = kernel.reduce((a, b) => a + b, 0);
+  const reach = Math.ceil(sigma * 2.5), kernel = Float32Array.from({ length: reach + 1 }, (_, i) => Math.exp(-(i ** 2) / (2 * sigma * sigma))), total = kernel.reduce((sum, v, i) => sum + (i ? 2 : 1) * v, 0);
   const pass = (from, along, step, lines, next) => {
-    const to = new Float32Array(from.length);
-    for (let l = 0; l < lines; l++) for (let i = 0; i < along; i++) {
-      let sum = 0; for (let k = -reach; k <= reach; k++) sum += kernel[k + reach] * from[l * next + Math.max(0, Math.min(along - 1, i + k)) * step];
-      to[l * next + i * step] = sum / total;
+    const to = new Float32Array(from.length), line = new Float32Array(along + 2 * reach);
+    for (let l = 0; l < lines; l++) {
+      for (let i = 0; i < along; i++) line[reach + i] = from[l * next + i * step];
+      line.fill(line[reach], 0, reach); line.fill(line[reach + along - 1], reach + along);
+      for (let i = 0; i < along; i++) { const c = i + reach; let sum = kernel[0] * line[c]; for (let k = 1; k <= reach; k++) sum += kernel[k] * (line[c - k] + line[c + k]); to[l * next + i * step] = sum / total; }
     }
     return to;
   };
   return pass(pass(field, w, 1, h, w), h, w, w, 1);
 }
-// Squared distance from every cell to the nearest marked one (Felzenszwalb and Huttenlocher).
-function distance(mask, w, h) {
-  const far = 1e9, out = Float32Array.from(mask, (v) => v ? 0 : far), line = (n, at, step) => {
-    const f = new Float32Array(n), v = new Int32Array(n), z = new Float32Array(n + 1); for (let i = 0; i < n; i++) f[i] = out[at + i * step];
-    let k = 0; z[0] = -Infinity; z[1] = Infinity;
-    for (let q = 1; q < n; q++) { let s; do { const p = v[k]; s = (f[q] + q * q - f[p] - p * p) / (2 * q - 2 * p); } while (s <= z[k] && --k >= 0); v[++k] = q; z[k] = s; z[k + 1] = Infinity; }
-    for (let q = 0, i = 0; q < n; q++) { while (z[i + 1] < q) i++; out[at + q * step] = (q - v[i]) ** 2 + f[v[i]]; }
-  };
-  for (let x = 0; x < w; x++) line(h, x, w); for (let y = 0; y < h; y++) line(w, y * w, 1); return out;
+// Squared distance from every cell to the nearest one that is `on` (Felzenszwalb and Huttenlocher).
+function distance(mask, w, h, on = 1) {
+  const far = 1e9, out = new Float32Array(w * h), f = new Float32Array(w), v = new Int32Array(w), z = new Float32Array(w + 1), gap = new Float32Array(w).fill(far);
+  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) out[p] = gap[x] = !mask[p] === !on ? 0 : gap[x] + 1;
+  gap.fill(far); for (let y = h - 1, p = w * h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, p--) { gap[x] = out[p] ? gap[x] + 1 : 0; const d = Math.min(out[p], gap[x]); out[p] = d < far ? d * d : far; }
+  for (let y = 0; y < h; y++) {
+    const at = y * w; for (let x = 0; x < w; x++) f[x] = out[at + x];
+    let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+    for (let q = 1; q < w; q++) { let s; do { const p = v[k]; s = (f[q] + q * q - f[p] - p * p) / (2 * q - 2 * p); } while (s <= z[k] && --k >= 0); v[++k] = q; z[k] = s; z[k + 1] = Infinity; }
+    for (let q = 0, i = 0; q < w; q++) { while (z[i + 1] < q) i++; out[at + q] = (q - v[i]) ** 2 + f[v[i]]; }
+  }
+  return out;
 }
-const grown = (mask, w, h, r) => r > 0 ? Uint8Array.from(distance(mask, w, h), (d) => d <= r * r ? 1 : 0) : mask;
-const shrunk = (mask, w, h, r) => r > 0 ? Uint8Array.from(distance(mask.map((v) => v ? 0 : 1), w, h), (d) => d > r * r ? 1 : 0) : mask;
+const where = (field, test) => { const out = new Uint8Array(field.length); for (let p = 0; p < out.length; p++) if (test(field[p])) out[p] = 1; return out; };
+const grown = (mask, w, h, r) => r > 0 ? where(distance(mask, w, h), (d) => d <= r * r) : mask;
+const shrunk = (mask, w, h, r) => r > 0 ? where(distance(mask, w, h, 0), (d) => d > r * r) : mask;
 // Where something bright really ends: each pixel is compared with the brightness just inside and just
 // outside of it. Where the two hardly differ, the model's own edge stays.
 function traced(chance, gray, w, h, unit, trust) {
+  if (!chance.some((v) => v >= 0.1 && v <= 0.95)) return chance; // no edge here
   const inside = chance.map((v) => v > 0.75 ? 1 : 0), outside = chance.map((v) => v < 0.25 ? 1 : 0), local = (weight) => {
     const sum = blur(gray.map((v, p) => v * weight[p]), w, h, 9 * unit), n = blur(weight, w, h, 9 * unit); return [sum, n];
   };
@@ -99,9 +105,12 @@ export function shapeOf({ image, maps, width, height, factor }, mark) {
   let surface = null;
   if (mark.kind === "caries") {
     const tooth = traced(blur(shrink((q) => maps.tooth[q] / 255), w, h, 0.6 * unit), gray, w, h, unit, 0.6), metal = traced(blur(shrink((q) => Math.max(...METAL.map((k) => maps[k][q])) / 255), w, h, unit), gray, w, h, unit, 0.6);
-    chance = chance.map((v, p) => Math.min(v, tooth[p], 1 - metal[p])); surface = { off: Uint8Array.from(tooth, (v) => v < 0.5 ? 1 : 0), metal };
+    chance = chance.map((v, p) => Math.min(v, tooth[p], 1 - metal[p])); surface = { off: where(tooth, (v) => v < 0.5), metal };
   }
-  let mask = Uint8Array.from(chance, (v) => v >= style.level ? 1 : 0);
+  let mask = where(chance, (v) => v >= style.level);
+  if (!mask.some(Boolean)) { // smoothing wiped out a thin mark: draw it as the model gave it
+    chance = raw.map((v, p) => near[p] > 0.02 ? Math.min(1, v / top, surface ? 1 - surface.off[p] : 1, surface ? 1 - surface.metal[p] : 1) : 0); mask = where(chance, (v) => v >= style.level);
+  }
   if (surface) {
     // Decay between teeth starts at the surface, so a mark that stops just short of it is carried on to it.
     const reach = 13 * unit, close = distance(mask, w, h), joined = shrunk(grown(mask.map((v, p) => v | surface.off[p]), w, h, reach), w, h, reach);

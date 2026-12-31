@@ -83,38 +83,49 @@ export function normalise(gray) {
   return out;
 }
 
-// The model reads small films at 1400 px across and panoramics at 3480 (WIDTH and PANORAMIC_WIDTH in
-// tools/xray/data.py). Of a panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
-export function readingPlan(width, height, panoramic) {
-  if (panoramic) return { panoramic, factor: 3480 / width, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
-  return { panoramic, factor: 1400 / Math.max(width, height), area: [0, 0, width, height] };
+// The models learned from teeth at one size: a whole small film 1400 px long, a whole panoramic 3480 px wide
+// (WIDTH and PANORAMIC_WIDTH in tools/xray/data.py). size: how long this picture is, in whole films. Of a
+// whole panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
+export function readingPlan(width, height, panoramic, size = 1) {
+  const long = Math.max(width, height), films = Math.abs(Math.log2(size)) < SURE ? 1 : Math.min(2.5, Math.max(0.2, size));
+  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
+  return { panoramic, factor: (panoramic ? 3480 : 1400) * films / long, area: [0, 0, width, height] };
 }
-// Panoramic or small film, from what is in the picture: screenshots and crops come in any shape.
+const SURE = 0.2; // smaller differences than this (15%) are within the guess's own error, so the usual size stays
+
+// What a picture shows, before it is read: screenshots and crops come in any shape and size.
 // image: normalised gray. weights: kind.bin, trained by tools/xray/kind.py.
-const KW = 64, KH = 48;
+const SIDE = 192;
 export function kindInput(image, width, height) {
-  const out = new Float32Array(KW * KH), edge = (n, i, size) => Math.floor(i * size / n); let sum = 0, square = 0;
-  for (let y = 0, p = 0; y < KH; y++) for (let x = 0; x < KW; x++, p++) {
-    const x0 = edge(KW, x, width), x1 = edge(KW, x + 1, width), y0 = edge(KH, y, height), y1 = edge(KH, y + 1, height); let total = 0;
+  const long = Math.max(width, height), W = Math.max(1, Math.round(SIDE * width / long)), H = Math.max(1, Math.round(SIDE * height / long)), out = new Float32Array(2 * SIDE * SIDE);
+  const from = (n, i, size) => Math.floor(i * size / n), to = (n, i, size) => Math.max(from(n, i + 1, size), from(n, i, size) + 1); let sum = 0, square = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const x0 = from(W, x, width), x1 = to(W, x, width), y0 = from(H, y, height), y1 = to(H, y, height); let total = 0;
     for (let b = y0; b < y1; b++) for (let a = x0; a < x1; a++) total += image[b * width + a];
-    out[p] = total / ((x1 - x0) * (y1 - y0)); sum += out[p]; square += out[p] ** 2;
+    const v = total / ((x1 - x0) * (y1 - y0)); out[y * SIDE + x] = v; out[SIDE * SIDE + y * SIDE + x] = 1; sum += v; square += v * v;
   }
-  const mean = sum / out.length, spread = Math.sqrt(Math.max(0, square / out.length - mean ** 2)) + 1e-3; return out.map((v) => (v - mean) / spread);
+  const n = W * H, mean = sum / n, spread = Math.sqrt(Math.max(0, square / n - mean ** 2)) + 1e-3;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * SIDE + x] = (out[y * SIDE + x] - mean) / spread;
+  return out;
 }
-export function looksPanoramic(image, width, height, weights) {
-  let at = 0, map = kindInput(image, width, height), w = KW, h = KH, from = 1;
-  for (const to of [12, 24, 32, 48]) {
-    const kernel = weights.subarray(at, at += to * from * 9), bias = weights.subarray(at, at += to), W = w >> 1, H = h >> 1, next = new Float32Array(to * W * H);
-    for (let c = 0; c < to; c++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let v = bias[c]; for (let k = 0; k < from; k++) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const a = 2 * x + i - 1, b = 2 * y + j - 1; if (a >= 0 && b >= 0 && a < w && b < h) v += kernel[((c * from + k) * 3 + j) * 3 + i] * map[(k * h + b) * w + a]; }
-      next[(c * H + y) * W + x] = Math.max(0, v);
+// Returns {panoramic, size: [as a small film, as a panoramic]}.
+export function lookAt(image, width, height, weights) {
+  let at = 0, map = kindInput(image, width, height), side = SIDE, from = 2;
+  for (const to of [12, 24, 36, 48, 72, 96]) {
+    const kernel = weights.subarray(at, at += to * from * 9), bias = weights.subarray(at, at += to), half = side >> 1, next = new Float32Array(to * half * half);
+    for (let c = 0; c < to; c++) for (let y = 0; y < half; y++) for (let x = 0; x < half; x++) {
+      let v = bias[c]; const left = x ? 0 : 1, top = y ? 0 : 1;
+      for (let k = 0; k < from; k++) for (let j = top; j < 3; j++) for (let i = left; i < 3; i++) v += kernel[((c * from + k) * 3 + j) * 3 + i] * map[(k * side + 2 * y + j - 1) * side + 2 * x + i - 1];
+      next[(c * half + y) * half + x] = v > 0 ? v : 0;
     }
-    map = next; w = W; h = H; from = to;
+    map = next; side = half; from = to;
   }
-  const n = w * h; let score = weights[at + 2 * from];
-  for (let c = 0; c < from; c++) { let sum = 0, top = 0; for (let p = c * n; p < (c + 1) * n; p++) { sum += map[p]; top = Math.max(top, map[p]); } score += weights[at + c] * sum / n + weights[at + from + c] * top; }
-  return score > 0;
+  const n = side * side, features = new Float32Array(2 * from), row = weights.subarray(at, at += 6 * from), bias = weights.subarray(at);
+  for (let c = 0; c < from; c++) for (let p = c * n; p < (c + 1) * n; p++) { features[c] += map[p] / n; features[from + c] = Math.max(features[from + c], map[p]); }
+  const [score, small, wide] = [0, 1, 2].map((o) => features.reduce((sum, f, i) => sum + f * row[o * 2 * from + i], bias[o])); return { panoramic: score > 0, score, size: [2 ** small, 2 ** wide] };
 }
+// 16-bit floats, which not every browser reads by itself.
+export const halfFloats = (buffer) => Float32Array.from(new Uint16Array(buffer), (h) => { const e = h >> 10 & 31, m = h & 1023; return (h & 0x8000 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + m / 1024) : 2 ** -14 * m / 1024); });
 
 // Halves an image by averaging 2x2 blocks until `factor` is above one half, so that shrinking a
 // large scan averages its noise away instead of sampling it.

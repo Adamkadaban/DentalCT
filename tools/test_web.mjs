@@ -7,7 +7,7 @@ import { buildAnatomy, dropStrays, cleanTooth, joinCanal, packLabels, pulpProbab
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, halfFloats, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
 import { shapeOf, contours, area } from "../web/xray/shape.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
@@ -259,6 +259,10 @@ test("a cavity stops at the surface of the tooth", () => {
   const f = film(), [curve] = shapeOf(f, marks(f, "caries")[0]), left = Math.min(...curve.map((p) => p[0])); assert.ok(left > 38 && left < 43, `${left}`); assert.ok(Math.max(...curve.map((p) => p[0])) > 62);
 });
 
+test("a thin cavity is still drawn", () => {
+  for (const wide of [3, 4]) { const f = film(); f.maps.caries.fill(0); f.maps.tooth.fill(255); for (let y = 100; y < 130; y++) for (let x = 60; x < 60 + wide; x++) f.maps.caries[y * 200 + x] = 230; const curves = shapeOf(f, marks(f, "caries")[0]); assert.equal(curves.length, 1, `${wide} pixels wide`); }
+});
+
 test("curves run one way round and holes the other", () => {
   const field = new Float32Array(400); for (let y = 3; y < 16; y++) for (let x = 3; x < 16; x++) field[y * 20 + x] = y > 6 && y < 11 && x > 6 && x < 11 ? 0 : 1;
   const areas = contours(field, 20, 20, 0.5).map(area).sort((a, b) => a - b); assert.equal(areas.length, 2); assert.ok(areas[0] < -10 && areas[1] > 150);
@@ -278,9 +282,17 @@ test("root-tip marks need a tooth and never sit on the film's frame", () => {
   const marks = regions(map, w, h, 15, 25); assert.equal(marks.length, 3); const kept = atRoots(marks, map, tooth, image, w, h, 1); assert.deepEqual(kept.map((m) => m.box), [[85, 200, 115, 230]]);
 });
 
+test("16-bit weights are read right", () => {
+  assert.deepEqual([...halfFloats(Uint16Array.of(0x3c00, 0xc000, 0x3555, 0x7bff, 0x0001, 0).buffer)], [1, -2, 1365 / 4096, 65504, 2 ** -24, 0].map(Math.fround));
+});
+
 test("X-rays are brought to the scale and contrast the model learned", () => {
   assert.equal(readingPlan(846, 662).factor, 1400 / 846); 
   const wide = readingPlan(2944, 1488, true); assert.ok(wide.factor === 3480 / 2944 && wide.area[0] > 300 && wide.area[3] < 1300);
+  // A close-up shows larger teeth, so it is enlarged less. A guess close to a whole film counts as one.
+  assert.equal(readingPlan(512, 400, false, 0.5).factor, 700 / 512); assert.equal(readingPlan(846, 662, false, 1.1).factor, 1400 / 846); assert.equal(readingPlan(500, 500, false, 0.01).factor, 280 / 500);
+  // Part of a panoramic has no band to look for.
+  assert.deepEqual(readingPlan(1000, 800, true, 0.4), { panoramic: true, factor: 3480 * 0.4 / 1000, area: [0, 0, 1000, 800] });
   const checks = Uint8Array.from({ length: 64 }, (_, p) => ((p % 8) + (p >> 3)) % 2 ? 200 : 0), small = preshrink(checks, 8, 8, 0.25);
   assert.deepEqual([small.width, small.height, small.scale], [2, 2, 4]); assert.ok(small.image.every((v) => v === 100), "fine noise averages out"); assert.equal(preshrink(checks, 8, 8, 0.8).image, checks);
   const image = Float32Array.from({ length: 1000 }, (_, i) => i < 200 ? 0 : 1000 + i); // black surround, then a ramp

@@ -1,7 +1,7 @@
-import { View2D, outline } from "../view2d.mjs?v=20261230k";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, looksPanoramic } from "./image.mjs?v=20261230k";
-import { MODEL } from "./model.mjs?v=20261230k";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261230k";
+import { View2D, outline } from "../view2d.mjs?v=20261231a";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, lookAt, halfFloats } from "./image.mjs?v=20261231a";
+import { MODEL } from "./model.mjs?v=20261231a";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261231a";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -130,7 +130,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261230k", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261231a", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -153,7 +153,7 @@ function thumbnail(film) {
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
 let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261230k").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then((b) => new Float32Array(b)).catch((error) => { kindFile = null; throw error; });
+const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261231a").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {
@@ -164,7 +164,8 @@ async function openFiles(files) {
       if (full.width < 200 || full.height < 200 || full.width * full.height > 6e7) throw new Error("the image is too small or too large");
       // Phone photos have far more pixels than any X-ray; more than this only costs time.
       const { image, width, height } = preshrink(normalise(full.gray), full.width, full.height, Math.max(full.width, full.height) > 4800 ? 0.5 : 1);
-      const film = { name: file.name, width, height, image, plan: readingPlan(width, height, full.panoramic ?? looksPanoramic(image, width, height, await kindWeights())) }; S.films.push(film);
+      const look = lookAt(image, width, height, await kindWeights()), panoramic = full.panoramic ?? look.panoramic;
+      const film = { name: file.name, width, height, image, look, plan: readingPlan(width, height, panoramic, look.size[+panoramic]) }; S.films.push(film);
       $("#drop").hidden = true; $("#workspace").hidden = $("#open").hidden = false; thumbnail(film);
       if (!first) select(first = film);
       S.queue = S.queue.then(() => read(film));
@@ -192,7 +193,7 @@ for (const b of document.querySelectorAll("[data-example]")) b.onclick = () => {
 $("#sensitivity").oninput = render;
 function reread(film) { Object.assign(film, { found: null, failed: null, progress: null, teethPath: null }); S.picked = null; render(); S.queue = S.queue.then(() => film.found || read(film)); }
 $("#retry").onclick = () => reread(S.current);
-for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic); reread(film); };
+for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic, film.look.size[+panoramic]); reread(film); };
 $("#contrast").oninput = () => { S.width = 4 ** ((50 - $("#contrast").value) / 50); show(); };
 $("#show-teeth").onchange = () => { S.clean = false; render(); }; $("#hide").onclick = () => { S.clean = !S.clean; render(); }; $("#invert").onchange = () => { show(); render(); };
 $("#reset").onclick = () => { resetView(); pick(null); }; $("#status").onclick = () => status();
