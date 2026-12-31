@@ -20,7 +20,6 @@ from export_onnx import half_weights  # noqa: E402
 from train import ENCODER, build  # noqa: E402
 
 
-
 class Reader(torch.nn.Module):
     def __init__(self, net):
         super().__init__()
@@ -34,13 +33,14 @@ class Reader(torch.nn.Module):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--model", nargs="+", required=True, help="the weights are averaged if there are several: only for models that grew out of each other")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tile", type=int, default=640)
     parser.add_argument("--encoder", default=ENCODER)
     args = parser.parse_args()
     net = build(args.encoder, pretrained=False)
-    net.load_state_dict(torch.load(args.model, map_location="cpu"))
+    parts = [torch.load(p, map_location="cpu") for p in args.model]
+    net.load_state_dict({k: sum(p[k].float() for p in parts).div(len(parts)).to(v.dtype) if v.is_floating_point() else v for k, v in parts[0].items()})
     reader, tile = Reader(net).eval(), torch.randn(1, 1, args.tile, args.tile)
     torch.onnx.export(reader, tile, str(args.out), input_names=["image"], output_names=["maps"], opset_version=17, dynamo=False)
     onnx.save(half_weights(onnx.load(str(args.out))), str(args.out))

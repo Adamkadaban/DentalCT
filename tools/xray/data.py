@@ -2,13 +2,18 @@
 
 Expected layout under --data (licences and links in web/models/NOTICE.md):
   tichy/     bitewings, cavities boxed by eight dentists
+  dutch/     bitewings from seven practices, polygons: cavities, most of them beside fillings
   lesions/   periapicals, polygons: cavities, root-tip lesions, restorations
   pearl/     periapicals, polygons: root canal fillings
   cluj/      panoramics, boxes: cavities, fillings, crowns, root canals, implants, root-tip lesions
   pai_*.parquet     panoramics, boxes: root-tip lesions
   ankara/    periapicals sorted into healthy and with a root-tip lesion, nothing outlined
+  dentiro/   periapicals of single teeth, sorted into healthy, decayed, crowned and mid-treatment
   panoradent/       panoramics, boxes: cavities, root-tip lesions, root-canal-treated teeth
+  mopg7/     panoramics from three clinics, tight boxes: cavities, crowns, root canal fillings
+  hybrid/    panoramics from four countries, loose boxes: fillings, crowns, bridges, root canals, implants
   denpar_*.parquet  periapicals, tooth masks
+  mmdental/  periapicals from three practices, boxes: cavities and root-tip lesions, some of them. For testing.
   acta/      bitewings. The final cavity test only: never train or tune on it.
 
 Every sample is a dict: image() -> gray uint8, factor (scale to the model's tooth size), panoramic,
@@ -132,6 +137,33 @@ def tichy(root):
         yield sample(item["file_name"], lambda image=image: image, image.shape[1], image.shape[0], labelled, maps={CARIES: target}, certain=certain, marks=marks[item["id"]], centres=centres)
 
 
+def unlabelled(file, size):
+    """Where an earlier model saw a cavity well away from dental work, from layers.py."""
+    layers = cv2.imread(file)
+    away = cv2.distanceTransform((layers[..., 1] < 128).astype(np.uint8), cv2.DIST_L2, 3) > 17  # a millimetre
+    return cv2.resize(layers[..., 0] * away.astype(np.uint8), size, interpolation=cv2.INTER_LINEAR)
+
+
+def dutch(root, split):
+    """Split by patient: "train", "val" (about a third), or "all". The study was about cavities beside
+    fillings, and there the labels are thorough. Away from fillings many cavities were never outlined."""
+    base = Path(root) / "dutch"
+    data = json.loads((base / "annotations.json").read_text())
+    kind = {c["id"]: c["name"].split()[0].lower() for c in data["categories"]}  # primary, or secondary: beside a filling
+    marks = collections.defaultdict(list)
+    for a in data["annotations"]:
+        marks[a["image_id"]] += [(kind[a["category_id"]], np.array(p, np.float32).reshape(-1, 2)) for p in a["segmentation"]]
+    for item in data["images"]:
+        name = item["file_name"]
+        part = "val" if int(hashlib.sha256(name.split("-")[1].encode()).hexdigest(), 16) % 10 < 3 else "train"
+        if split not in (part, "all"):
+            continue
+        shapes, size = marks[item["id"]], (item["width"], item["height"])
+        layers = Path(root) / "layers" / ("dutch_" + name + ".png")
+        doubt = Later({CARIES: partial(unlabelled, str(layers), size)}) if layers.exists() else {}
+        yield sample("dutch/" + name, partial(read, str(base / "images" / name), Path(root) / "cache" / ("dutch_" + Path(name).stem + ".npy")), *size, {CARIES}, polygons=[(CARIES, p) for _, p in shapes], doubt=doubt, kinds=[k for k, _ in shapes], centres=[p.mean(0) for _, p in shapes])
+
+
 def polygon_rows(path):
     for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
         values = [float(v) for v in line.split()]
@@ -188,13 +220,13 @@ def lesions(root, split):
                 x, y = p.mean(0)
                 if not any(k == c and cv2.pointPolygonTest(q.astype(np.float32), (float(x), float(y)), False) >= 0 for k, q in shapes):
                     shapes.append((c, p))
-        yield sample("lesions/" + Path(f).name, partial(read, f), w, h, {CARIES, LESION, RESTORATION}, polygons=shapes, doubt=hint(root, "lesions/" + Path(f).name, CARIES), centres=[p.mean(0) for _, p in shapes])
+        yield sample("lesions/" + Path(f).name, partial(read, f, Path(root) / "cache" / ("lesions_" + Path(f).name + ".npy")), w, h, {CARIES, LESION, RESTORATION}, polygons=shapes, doubt=hint(root, "lesions/" + Path(f).name, CARIES), centres=[p.mean(0) for _, p in shapes])
 
 
 def hint(root, name, channel):
     """An earlier model's map of a film, from hints.py: {channel: uint8 map} or nothing."""
     f = Path(root) / "hints" / (name.replace("/", "_") + ".npy")
-    return {channel: np.load(f)} if f.exists() else {}
+    return Later({channel: partial(np.load, f)}) if f.exists() else {}
 
 
 def ankara(root, split):
@@ -209,11 +241,37 @@ def ankara(root, split):
             name = "ankara/" + Path(f).name
             guess = {} if kind == "healthy_root" else hint(root, name, LESION)
             film = sample(name, partial(read, f), w, h, {LESION} if kind == "healthy_root" else set(), guess=guess, healthy=kind == "healthy_root")
-            film["factor"] = 950 / w  # these show about two teeth, 27 mm
+            # About two teeth, 27 mm, which is 950 pixels. The page can't know that and reads them at WIDTH.
+            film["factor"] = 1150 / w
             if guess:
                 ys, xs = np.nonzero(guess[LESION] > 150)
-                film["centres"] = [(xs.mean(), ys.mean())] if len(xs) else None
+                film["centres"] = [(float(xs.mean()), float(ys.mean()))] if len(xs) else None
             yield film
+
+
+def dentiro(root, split):
+    """Healthy teeth, which have nothing to find, and decayed ones, where only the tooth as a whole is
+    labelled. Two clinics: "train" is the first, "val" and "test" are patients of the second."""
+    base = Path(root) / "dentiro"
+    for row in csv.DictReader((base / "metadata.csv").open(encoding="utf-8-sig")):
+        kind, part = row["class_label"], "train"
+        if row["hospital_id"] != "HOSP1":
+            part = "val" if int(hashlib.sha256(row["patient_id"].encode()).hexdigest(), 16) % 2 else "test"
+        if kind not in ("Healthy", "Caries") or part != split:
+            continue
+        f, name = base / kind / row["filename"], "dentiro/" + row["filename"]
+        healthy = kind == "Healthy"
+        film = sample(name, partial(read, str(f)), 512, 512, set(range(len(CHANNELS))) - {TOOTH} | {RESTORATION} if healthy else set(), healthy=healthy)
+        film["factor"] = 1.5  # one tooth, about 22 mm, fills the picture
+        if not healthy:
+            layers = Path(root) / "layers" / (name.replace("/", "_") + ".png")
+            film["guess"] = Later({CARIES: partial(suspected, str(layers), (512, 512))}) if layers.exists() else {}
+        yield film
+
+
+def suspected(file, size):
+    """Where an earlier model saw a cavity, from layers.py."""
+    return cv2.resize(cv2.imread(file)[..., 0], size, interpolation=cv2.INTER_LINEAR)
 
 
 def pearl(root, split):
@@ -221,7 +279,7 @@ def pearl(root, split):
         f = glob.glob(glob.escape(str(Path(label).parent.parent / "images" / Path(label).stem)) + ".*")[0]
         w, h = size_of(f)
         shapes = [(ROOT, p * [w, h]) for c, p in polygon_rows(label) if c == 1]
-        yield sample("pearl/" + Path(f).name, partial(read, f), w, h, {ROOT}, polygons=shapes, centres=[p.mean(0) for _, p in shapes])
+        yield sample("pearl/" + Path(f).name, partial(read, f, Path(root) / "cache" / ("pearl_" + Path(f).name + ".npy")), w, h, {ROOT}, polygons=shapes, centres=[p.mean(0) for _, p in shapes])
 
 
 def cluj(root, split="train"):
@@ -240,13 +298,31 @@ def cluj(root, split="train"):
         yield sample("cluj/" + f.name, partial(read, str(f), Path(root) / "cache" / ("cluj_" + split.replace("/", "_") + "_" + f.stem + ".npy")), w, h, set(CLUJ.values()), panoramic=True, boxes=boxes, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
-def pai(root, split="train"):
-    import pandas as pd
+def rows(path, columns):
+    """Parquet rows a few at a time: these files hold gigabytes of pictures."""
+    import pyarrow.parquet as pq
 
+    for batch in pq.ParquetFile(path).iter_batches(batch_size=16, columns=columns):
+        yield from batch.to_pylist()
+
+
+def unpacked(root, name, content):
+    """Writes a picture out of a parquet file once and gives its path, so that memory holds paths only."""
+    f = Path(root) / "cache" / "raw" / name
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        partly = f.with_suffix(f".{os.getpid()}")
+        partly.write_bytes(content)
+        partly.rename(f)
+    return str(f)
+
+
+def pai(root, split="train"):
     for f in sorted(glob.glob(str(Path(root) / ("pai_" + split + "*.parquet")))):
-        for row in pd.read_parquet(f).itertuples():
-            boxes = [(LESION, tuple(map(float, b))) for b in row.objects["bbox"]]
-            yield sample("pai/" + row.image_id, partial(read, row.image["bytes"], Path(root) / "cache" / ("pai_" + row.image_id + ".npy")), int(row.width), int(row.height), {LESION}, panoramic=True, boxes=boxes, centres=[(x + w / 2, y + h / 2) for _, (x, y, w, h) in boxes])
+        for row in rows(f, ["image_id", "image", "width", "height", "objects"]):
+            boxes = [(LESION, tuple(map(float, b))) for b in row["objects"]["bbox"]]
+            name = "pai_" + row["image_id"]
+            yield sample("pai/" + row["image_id"], partial(read, unpacked(root, name, row["image"]["bytes"]), Path(root) / "cache" / (name + ".npy")), int(row["width"]), int(row["height"]), {LESION}, panoramic=True, boxes=boxes, centres=[(x + w / 2, y + h / 2) for _, (x, y, w, h) in boxes])
 
 
 def panoradent(root, split):
@@ -268,18 +344,72 @@ def panoradent(root, split):
         yield sample("panoradent/" + f.name, partial(read, str(f), Path(root) / "cache" / ("pd_" + f.stem + ".npy")), w, h, {CARIES, LESION, ROOT}, panoramic=True, boxes=boxes, unsure=[(ROOT, b) for b in treated], centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
-def denpar(root, split):
-    import pandas as pd
+def mopg7(root, split="train"):
+    base = Path(root) / "mopg7"
+    kinds = {1: CROWN, 2: ROOT, 3: CARIES}
+    data = json.loads((base / f"annotations/instances_{split}.json").read_text())
+    marks = collections.defaultdict(list)
+    for a in data["annotations"]:
+        marks[a["image_id"]].append((a["category_id"], tuple(map(float, a["bbox"]))))
+    for item in data["images"]:
+        w, h = item["width"], item["height"]
+        if w < 1000:  # thumbnails
+            continue
+        name = Path(item["file_name"]).name
+        boxes = [(kinds[c], b) for c, b in marks[item["id"]] if c in kinds]
+        broken = [(CARIES, b) for c, b in marks[item["id"]] if c == 4]  # broken-down teeth, usually by decay
+        yield sample("mopg7/" + name, partial(read, str(base / "images" / split / name), Path(root) / "cache" / ("mopg7_" + Path(name).stem + ".npy")), w, h, set(kinds.values()), panoramic=True, boxes=boxes, unsure=broken, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
+
+def hybrid(root):
+    """A relabelled mix of older public sets, whose own terms the mix can't change. So the Tufts Dental
+    Database (US) and DENTEX (Switzerland, share-alike) are left out. Cavity boxes cover whole teeth: not used."""
+    import xml.etree.ElementTree as ET
+
+    base = Path(root) / "hybrid"
+    kinds = {"Dental_fillings": FILLING, "crown": CROWN, "bridge": CROWN, "Root_canal_treated": ROOT, "implant": IMPLANT}
+    for item in ET.parse(base / "Dental_Label/annotations.xml").getroot().iter("image"):
+        name, w, h = item.get("name"), int(item.get("width")), int(item.get("height"))
+        f = base / "Shiv_labeled-Dataset" / name
+        if Path(name).stem.endswith(("_US", "_Switzerland")) or not f.exists():
+            continue
+        boxes, posts = [], []
+        for b in item.iter("box"):
+            x0, y0, x1, y1 = (float(b.get(k)) for k in ("xtl", "ytl", "xbr", "ybr"))
+            if b.get("label") in kinds:
+                boxes.append((kinds[b.get("label")], (x0, y0, x1 - x0, y1 - y0)))
+            elif b.get("label") == "dental post":  # metal in a root, which is none of the kinds
+                posts += [(c, (x0, y0, x1 - x0, y1 - y0)) for c in (FILLING, CROWN, ROOT, IMPLANT)]
+        yield sample("hybrid/" + name, partial(read, str(f), Path(root) / "cache" / ("hybrid_" + Path(name).stem + ".npy")), w, h, set(kinds.values()), panoramic=True, boxes=boxes, unsure=posts, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+
+
+def tooth_map(source):
+    """A thin gap is left between touching teeth so the viewer can tell them apart."""
+    teeth = cv2.imread(source, cv2.IMREAD_UNCHANGED)
+    teeth = (teeth[..., 0] if teeth.ndim == 3 else teeth).astype(np.float32)
     kernel = np.ones((5, 5))
-    for _, row in pd.read_parquet(Path(root) / ("denpar_" + split + ".parquet")).iterrows():
-        teeth = cv2.imdecode(np.frombuffer(row["tooth_mask"]["bytes"], np.uint8), cv2.IMREAD_UNCHANGED)
-        teeth = (teeth[..., 0] if teeth.ndim == 3 else teeth).astype(np.float32)
-        # Leave a thin gap between touching teeth so the viewer can tell them apart.
-        highest = cv2.dilate(teeth, kernel)
-        lowest = -cv2.dilate(-np.where(teeth > 0, teeth, 999), kernel)
-        tooth = ((teeth > 0) & (highest == lowest)).astype(np.float32)
-        yield sample("denpar/" + str(row["id"]), partial(read, row["image"]["bytes"]), teeth.shape[1], teeth.shape[0], {TOOTH}, maps={TOOTH: tooth})
+    highest = cv2.dilate(teeth, kernel)
+    lowest = -cv2.dilate(-np.where(teeth > 0, teeth, 999), kernel)
+    return ((teeth > 0) & (highest == lowest)).astype(np.uint8)
+
+
+class Later(dict):
+    """Maps that are made when they are used: {channel: function}."""
+
+    def items(self):
+        return [(k, v() if callable(v) else v) for k, v in super().items()]
+
+    def __getitem__(self, key):
+        v = super().__getitem__(key)
+        return v() if callable(v) else v
+
+
+def denpar(root, split):
+    for row in rows(Path(root) / ("denpar_" + split + ".parquet"), ["id", "image", "tooth_mask"]):
+        name = f"denpar_{split}_{row['id']}"
+        picture, mask = unpacked(root, name, row["image"]["bytes"]), unpacked(root, name + "_teeth", row["tooth_mask"]["bytes"])
+        w, h = size_of(picture)
+        yield sample("denpar/" + str(row["id"]), partial(read, picture, Path(root) / "cache" / (name + ".npy")), w, h, {TOOTH}, maps=Later({TOOTH: partial(tooth_map, mask)}))
 
 
 def acta(root):
@@ -300,6 +430,67 @@ def acta(root):
         image = normalise(tifffile.imread(base / "1_Bitewings" / name))
         mask = tifffile.imread(base / "2_Proximal_Caries_Lesion_Delineations" / name)
         yield sample(name, lambda image=image: image, image.shape[1], image.shape[0], {CARIES}, mask=mask > 0, surfaces=regions[n])
+
+
+def mmdental(root):
+    """Films on which at least one cavity or lesion was marked. Others there may have gone unmarked, so
+    this shows how much is found and which model is better, not how many marks are wrong."""
+    import xml.etree.ElementTree as ET
+
+    base = Path(root) / "mmdental"
+    pictures = {f.name: f for f in base.rglob("*") if f.suffix.lower() in (".jpg", ".jpeg", ".png")}
+    kinds = {"Caries": CARIES, "Periapical Lesion (PL)": LESION}
+    films = []
+    for f in sorted(base.rglob("annotations.xml")):
+        for item in ET.parse(f).getroot().iter("image"):
+            boxes = [(b.get("label"), *(float(b.get(k)) for k in ("xtl", "ytl", "xbr", "ybr"))) for b in item.iter("box")]
+            films.append((pictures[Path(item.get("name")).name], [(kinds[k], (x0, y0, x1 - x0, y1 - y0)) for k, x0, y0, x1, y1 in boxes if k in kinds]))
+    for names in sorted(f for f in base.rglob("obj.names") if "Pa X-Ray" in str(f)):
+        label = names.read_text().split("\n")
+        for f in sorted((names.parent / "obj_train_data").rglob("*.txt")):
+            picture = next((pictures[f.stem + e] for e in (".jpg", ".JPG", ".jpeg", ".png") if f.stem + e in pictures), None)
+            if picture:
+                w, h = size_of(picture)
+                rows = [line.split() for line in f.read_text().splitlines()]
+                films.append((picture, [(kinds[label[int(r[0])]], ((float(r[1]) - float(r[3]) / 2) * w, (float(r[2]) - float(r[4]) / 2) * h, float(r[3]) * w, float(r[4]) * h)) for r in rows if label[int(r[0])] in kinds]))
+    for i, (picture, boxes) in enumerate(films):
+        if boxes:  # numbered, because the file names may be people's names
+            yield sample(f"mmdental/{i}", partial(read, str(picture)), *size_of(picture), {CARIES, LESION}, boxes=boxes, centres=None)
+
+
+def small_films(root, side):
+    """Every bitewing and periapical used for training ("train") or for choosing and testing ("test")."""
+    other = ("test",) if side == "test" else ("train",)
+    both = ("val", "test") if side == "test" else ("train",)
+    yield "lesions", lesions(root, other[0])
+    yield "dutch", dutch(root, "val" if side == "test" else "train")
+    for split in both:
+        yield "pearl", pearl(root, split)
+        yield "ankara", ankara(root, split)
+        yield "dentiro", dentiro(root, split)
+    for split in ("validation", "test") if side == "test" else ("train",):
+        yield "denpar", denpar(root, split)
+    if side == "test":
+        yield "acta", acta(root)
+    else:
+        yield "tichy", tichy(root)
+
+
+def panoramics(root, side):
+    """The same for panoramics."""
+    if side == "train":
+        yield from (("cluj", cluj(root)), ("panoradent", panoradent(root, "train")), ("pai", pai(root)), ("mopg7", mopg7(root)), ("hybrid", hybrid(root)))
+        return
+    for split in ("valid", "test", "test_alte_cabinete/Ext-validation"):
+        yield "cluj", cluj(root, split)
+    yield "panoradent", panoradent(root, "test")
+    for split in ("val", "test"):
+        yield "mopg7", mopg7(root, split)
+
+
+def shared(root):
+    """Names of training films that are also test films, from duplicates.py."""
+    return {line for f in Path(root).glob("duplicates_*.txt") for line in f.read_text().split("\n")} - {""}
 
 
 def consensus(boxes, least=4):

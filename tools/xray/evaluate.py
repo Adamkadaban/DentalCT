@@ -3,11 +3,15 @@
 cv     cavities on held-out folds of the training bitewings; use this for tuning
 teeth  tooth outlines on DenPAR's test split
 kinds  every other finding, on films the model hasn't seen; --split val is for tuning
-acta   the final test, run on the finished model only. Published numbers must use --maps, which
-       scores the page itself: node tools/xray/score_page.cjs <acta dir> <maps dir>
+page   what the page itself draws on films it hasn't seen: every published number comes from here. Run it
+       on finished models only, because acta, ankara, pearl, dentiro, cluj and mopg7 are the final tests:
+         python tools/xray/evaluate.py files --data <folder> --page <marks>
+         node tools/xray/score_page.cjs <marks>
+         python tools/xray/evaluate.py page --data <folder> --page <marks>
 """
 
 import argparse
+import json
 import multiprocessing
 import pickle
 import sys
@@ -86,7 +90,7 @@ def lesion_scores(results):
             if fresh:
                 taken.add(fresh[0])
                 rows.append((score, 1))
-            elif not hits and not any(inside(centre, b) for b in disputed):
+            elif hits or not any(inside(centre, b) for b in disputed):  # a second mark on the same one is an extra
                 rows.append((score, 0))
     rows.sort(key=lambda r: -r[0])
     hits, misses = np.cumsum([r[1] for r in rows]), np.cumsum([1 - r[1] for r in rows])
@@ -190,27 +194,50 @@ def match(job):
     """One film and one kind: [(peak, size, share inside a true one)] for each mark, and for each true
     one, the [(peak, size)] of the marks on it. Sizes are in pixels at the model's scale."""
     chance, boxes, factor, edge, *film = job
-    spots, inside_any = [], np.zeros(chance.shape, bool)
-    for x, y, w, h in boxes:
-        spot = np.zeros(chance.shape, bool)
-        spot[max(0, int(y)) : int(np.ceil(y + h)), max(0, int(x)) : int(np.ceil(x + w))] = True
-        spots.append(spot)
-        inside_any |= spot
-    marks, hits = [], [[] for _ in boxes]
     found = findings(chance, least=25 / factor**2)
     if film:
         found = at_roots(found, chance, *film, factor)
-    for peak, _, _, pixels in found:
-        pixels = np.array(pixels)
-        pixels = pixels[chance.ravel()[pixels] >= peak * edge]  # the outline the page draws
-        size = len(pixels) * factor**2
+    drawn = [(peak, np.array(pixels)) for peak, _, _, pixels in found]
+    drawn = [(peak, pixels[chance.ravel()[pixels] >= peak * edge]) for peak, pixels in drawn]  # about the outline the page draws
+    return match_pixels([(peak, len(pixels) * factor**2, pixels) for peak, pixels in drawn], boxes, chance.shape, one=edge == 0.5)
+
+
+def match_pixels(drawn, boxes, shape, one):
+    """drawn: [(peak, size, pixels)]. one: cavities and lesions get one mark each, and extra marks on the
+    same one are wrong."""
+    spots, inside_any = [], np.zeros(shape, bool)
+    for x, y, w, h in boxes:
+        spot = np.zeros(shape, bool)
+        spot[max(0, int(y)) : int(np.ceil(y + h)), max(0, int(x)) : int(np.ceil(x + w))] = True
+        spots.append(spot)
+        inside_any |= spot
+    marks, hits, claims = [], [[] for _ in boxes], []
+    for peak, size, pixels in drawn:
         marks.append((peak, size, float(inside_any.ravel()[pixels].mean())))
-        for spot, hit in zip(spots, hits):
+        claims.append([])
+        for i, (spot, hit) in enumerate(zip(spots, hits)):
             inside = spot.ravel()[pixels].sum()
             # On it: mostly inside it, or covering a good part of it (one mark over a whole bridge).
             if inside >= 0.5 * len(pixels) or inside >= 0.3 * spot.sum():
                 hit.append((peak, size))
+                claims[-1].append((inside / max(len(pixels) + spot.sum() - inside, 1), i))
+    if one:
+        marks, hits = one_each(marks, claims, len(boxes))
     return marks, hits
+
+
+def one_each(marks, claims, count):
+    """marks: [(peak, size, share)], strongest first. claims: for each mark, [(overlap, true one)]."""
+    hits, out = [[] for _ in range(count)], []
+    for (peak, size, share), claim in zip(marks, claims):
+        free = [i for _, i in sorted(claim, reverse=True) if not hits[i]]
+        if free:
+            hits[free[0]].append((peak, size))
+            share = max(share, 0.3)
+        elif claim:
+            share = 0.0
+        out.append((peak, size, share))
+    return out, hits
 
 
 def true_boxes(s, kinds):
@@ -219,7 +246,100 @@ def true_boxes(s, kinds):
         if c in kinds:
             (x0, y0), (x1, y1) = p.min(0), p.max(0)
             boxes.append((x0, y0, x1 - x0, y1 - y0))
-    return boxes
+    return [b for b in boxes if b[2] > 0 and b[3] > 0]
+
+
+def drawn_marks(file, kind, shape, least=0):
+    """The page's own marks of one kind, from score_page.cjs, like findings() gives them."""
+    out = []
+    for mark in json.loads(Path(file).read_text()):
+        if mark["kind"] != kind or mark["peak"] < least:
+            continue
+        curves = [np.round(np.array(curve) - 0.5).astype(np.int32) for curve in mark["curves"]]
+        corner = np.min([c.min(0) for c in curves], 0)
+        inside = np.zeros((np.max([c.max(0) for c in curves], 0) - corner + 1)[::-1], np.uint8)
+        turns = [cv2.contourArea(np.array(curve, np.float32), oriented=True) for curve in mark["curves"]]
+        for curve, turn in zip(curves, turns):  # the first is an outer one, and holes run the other way round
+            cv2.fillPoly(inside, [curve - corner], int(turn * turns[0] > 0))
+        ys, xs = (v + c for v, c in zip(np.nonzero(inside), corner[::-1]))
+        on = (xs >= 0) & (ys >= 0) & (xs < shape[1]) & (ys < shape[0])
+        xs, ys = xs[on], ys[on]
+        if len(xs):
+            out.append((mark["peak"], (xs.min(), ys.min(), np.ptp(xs) + 1, np.ptp(ys) + 1), (xs.mean(), ys.mean()), ys * shape[1] + xs))
+    return sorted(out, key=lambda f: -f[0])
+
+
+PAGE = {  # the sets that are scored on the page, and what is labelled in them
+    "acta": D.acta,
+    "ankara": lambda root: D.ankara(root, "test"),
+    "pearl": lambda root: D.pearl(root, "test"),
+    "dentiro": lambda root: D.dentiro(root, "test"),
+    "lesions": lambda root: D.lesions(root, "test"),
+    "mmdental": D.mmdental,
+    "dutch": lambda root: D.dutch(root, "all"),
+    "cluj": lambda root: D.cluj(root, "test_alte_cabinete/Ext-validation"),
+    "mopg7": lambda root: D.mopg7(root, "test"),
+}
+
+
+def page_files(root, folder):
+    """A list of films per set, for score_page.cjs."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    for name, films in PAGE.items():
+        paths = [str(Path(root).resolve() / "acta/1_Bitewings" / s["name"]) if name == "acta" else str(Path(s["image"].args[0]).resolve()) for s in films(root)]
+        (Path(folder) / (name + ".txt")).write_text("\n".join(paths) + "\n")
+        print(name, len(paths))
+
+
+def page_scores(root, folder, threshold):
+    """Counts marks by the settings of the page: found, right and wrong."""
+    kinds = {"cavity": "caries", "lesion": "lesion", "filling": "filling", "crown": "crown", "root filling": "root_filling", "implant": "implant"}
+
+    def marks(name, i, s, *which):
+        shape = s["image"]().shape if name == "acta" else s["size"][::-1]
+        out = []
+        for kind in which:
+            least = threshold if kind == "cavity" else SETTINGS[kind][0]
+            if s["panoramic"]:
+                least = PANORAMIC.get(kind, SETTINGS[kind][0])
+            out += drawn_marks(Path(folder) / name / f"{i}.json", kinds[kind], shape, least)
+        return sorted(out, key=lambda m: -m[0])
+
+    def count(name, films, labels, *which):
+        found = total = shown = wrong = 0
+        for i, s in films:
+            boxes = true_boxes(s, labels)
+            drawn = marks(name, i, s, *which)
+            every, hits = match_pixels([(p, 0, px) for p, _, _, px in drawn], boxes, s["size"][::-1], one=which[0] in ("cavity", "lesion"))
+            total, found = total + len(boxes), found + sum(bool(h) for h in hits)
+            shown, wrong = shown + len(every), wrong + sum(share < 0.3 for _, _, share in every)
+        print(f"  {name}, {which[0]}: finds {found} of {total} ({found / max(total, 1):.0%}); {shown - wrong} of {shown} marks right; {wrong / len(films):.2f} wrong per film, {len(films)} films", flush=True)
+
+    ready = {name: list(enumerate(films(root))) for name, films in PAGE.items() if (Path(folder) / name).exists()}
+    flagged, stages = [], []
+    for i, s in ready.get("acta", []):
+        # Regions of touching teeth overlap, so each mark goes to one surface only: the region
+        # holding its centre, or the one whose middle is closest when two do.
+        on = set()
+        for _, _, (x, y), _ in marks("acta", i, s, "cavity"):
+            near = [(abs(x - (x1 + x2) / 2), k) for k, (_, (x1, y1, x2, y2), _) in enumerate(s["surfaces"]) if x1 <= x <= x2 and y1 <= y <= y2]
+            if near:
+                on.add(min(near)[1])
+        flagged += [k in on for k in range(len(s["surfaces"]))]
+        stages += [stage for _, _, stage in s["surfaces"]]
+    for i, name in enumerate(("sound", "enamel", "outer dentin", "inner dentin") if stages else ()):
+        print("  acta: marked", int(np.array(flagged)[np.array(stages) == i].sum()), "of", stages.count(i), name)
+    for name, kind in (("ankara", "lesion"), ("dentiro", "cavity")):
+        for healthy in (False, True) if name in ready else ():
+            films = [(i, s) for i, s in ready[name] if s["healthy"] == healthy]
+            print(f"  {name}: marked {sum(bool(marks(name, i, s, kind)) for i, s in films)} of {len(films)}", "healthy" if healthy else "with " + kind)
+    jobs = [("pearl", D.ROOT, "root filling"), ("lesions", D.RESTORATION, "filling", "crown", "implant")]
+    jobs += [(name, label, kind) for name in ("lesions", "mmdental") for label, kind in ((D.CARIES, "cavity"), (D.LESION, "lesion"))]
+    jobs += [("dutch", D.CARIES, "cavity"), *(("mopg7", label, kind) for label, kind in ((D.CROWN, "crown"), (D.ROOT, "root filling"), (D.CARIES, "cavity")))]
+    jobs += [("cluj", label, kind) for label, kind in ((D.FILLING, "filling"), (D.CROWN, "crown"), (D.ROOT, "root filling"), (D.IMPLANT, "implant"), (D.CARIES, "cavity"), (D.LESION, "lesion"))]
+    for name, label, *which in jobs:
+        if name in ready:  # only the films of mmdental on which that was marked
+            count(name, [(i, s) for i, s in ready[name] if name != "mmdental" or true_boxes(s, {label})], {label}, *which)
 
 
 def score_kinds(model, films, kinds, settings, keep=None):
@@ -248,20 +368,20 @@ def score_kinds(model, films, kinds, settings, keep=None):
 
 
 # Lowest score and smallest size shown, chosen on --split val. web/xray/model.mjs uses the same ones.
-SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.35, 50)}
-PANORAMIC = {"cavity": 0.5, "lesion": 0.4}  # stricter scores where panoramics need them
+SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.4, 50)}
+PANORAMIC = {"cavity": 0.5, "lesion": 0.35, "filling": 0.55, "crown": 0.65}  # where panoramics need other scores
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("cv", "teeth", "kinds", "acta"))
+    parser.add_argument("what", choices=("cv", "teeth", "kinds", "files", "page"))
     parser.add_argument("--data", required=True)
     parser.add_argument("--models", nargs="+", default=[], help="for cv: one per fold, in fold order")
     parser.add_argument("--split", choices=("val", "test"), default="test", help="for kinds")
     parser.add_argument("--keep", help="for kinds: save every mark here, to choose SETTINGS from")
-    parser.add_argument("--maps", help="for acta: score the page's own output instead of a model")
+    parser.add_argument("--page", help="for files and page: the folder with the lists of films and the page's marks")
     parser.add_argument("--encoder", default=ENCODER)
-    parser.add_argument("--threshold", type=float, default=0.35)
+    parser.add_argument("--threshold", type=float, default=SETTINGS["cavity"][0], help="for page: the lowest score of a cavity that is shown")
     parser.add_argument("--dentists", action="store_true", help="also score each dentist against the rest")
     args = parser.parse_args()
     models = load(args.models, args.encoder)
@@ -288,33 +408,10 @@ def main():
             score_kinds(models[0], D.lesions(args.data, "test"), {"restoration": [D.FILLING, D.CROWN, D.IMPLANT], "lesion": [D.LESION], "cavity": [D.CARIES]}, SETTINGS, keep)
         if args.keep:
             Path(args.keep).write_bytes(pickle.dumps(keep))
-    if args.what == "acta":
-        flagged, stages, dice, results = [], [], [], []
-        for s in D.acta(args.data):
-            if args.maps:  # what the page itself produced, from score_page.cjs
-                chance = np.fromfile(Path(args.maps) / (s["name"] + ".u8"), np.uint8).reshape(s["image"]().shape) / 255.0
-            else:
-                chance = D.on_teeth(*ensemble(models, s["image"](), s["factor"])[:2])
-            found = findings(chance)
-            # Regions of touching teeth overlap, so each mark goes to one surface only: the region
-            # holding its centre, or the one whose middle is closest when two do.
-            marked = set()
-            for score, _, (x, y), _ in found:
-                near = [(abs(x - (x1 + x2) / 2), i) for i, (_, (x1, y1, x2, y2), _) in enumerate(s["surfaces"]) if x1 <= x <= x2 and y1 <= y <= y2]
-                if near and score >= args.threshold:
-                    marked.add(min(near)[1])
-            flagged += [i in marked for i in range(len(s["surfaces"]))]
-            stages += [stage for _, _, stage in s["surfaces"]]
-            count, _, stats, _ = cv2.connectedComponentsWithStats(s["mask"].astype(np.uint8))
-            results.append((found, [stats[i, :4] for i in range(1, count) if stats[i, 4] > 15], []))
-            if s["mask"].any():
-                p = chance > args.threshold
-                dice.append(2 * (p & s["mask"]).sum() / (p.sum() + s["mask"].sum()))
-        flagged, stages = np.array(flagged), np.array(stages)
-        for i, name in enumerate(("sound", "enamel", "outer dentin", "inner dentin")):
-            print("  marked", int(flagged[stages == i].sum()), "of", int((stages == i).sum()), name)
-        lesion_scores(results)
-        print("outline Dice", round(float(np.mean(dice)), 3))
+    if args.what == "files":
+        page_files(args.data, args.page)
+    if args.what == "page":
+        page_scores(args.data, args.page, args.threshold)
 
 
 if __name__ == "__main__":
