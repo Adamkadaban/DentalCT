@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>DentalCT</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./app.css?v=20261231b">
+  <link rel="stylesheet" href="./app.css?v=20261231c">
 </head>
 <body>
   <header class="topbar">
@@ -54,10 +54,10 @@
     <div class="pitch">
       <h1>See your dental CT in 3D</h1>
       <p class="lede">Labels the teeth, pulp and nerve canal. Runs in your browser, so your scan never leaves this device.</p>
-      <div class="row"><button id="choose" class="primary">Open scan…</button><button id="choose-folder">Open folder…</button></div>
-      <p class="hint">Or drop it here. DICOM (.zip, folder or files), NIfTI, NRRD or MetaImage.</p>
+      <div class="row"><button id="choose" class="primary">Open scan…</button><button id="example">Try an example</button></div>
+      <p class="hint">Or drop it here, or <button id="choose-folder" class="link">open a folder</button>. DICOM (.zip, folder or files), NIfTI, NRRD or MetaImage.</p>
       <p id="pending-results" class="pending" hidden>Results ready. Now open the scan.</p>
-      <p class="links"><a href="https://github.com/Adamkadaban/DentalCT" target="_blank" rel="noopener noreferrer">Source</a></p>
+      <p class="links">Free, open source and non-commercial. Not a medical device. <a href="https://github.com/Adamkadaban/DentalCT#how-far-to-trust-it" target="_blank" rel="noopener noreferrer">Accuracy</a> <a href="https://github.com/Adamkadaban/DentalCT/blob/main/web/models/NOTICE.md" target="_blank" rel="noopener noreferrer">Data and licenses</a> <a href="https://github.com/Adamkadaban/DentalCT" target="_blank" rel="noopener noreferrer">Source</a></p>
     </div>
     <figure id="showcase" data-show="teeth">
       <div class="stage"><img data-for="bone" src="./img/bone.webp" width="966" height="740" alt="Jaw bone and teeth rendered from a CT scan"><img data-for="teeth" src="./img/teeth.webp" width="966" height="740" alt="The same scan with the bone see-through, showing whole teeth and the nerve canal"><img data-for="pulp" src="./img/pulp.webp" width="966" height="740" alt="The same scan with see-through teeth, showing the pulp inside"></div>
@@ -137,6 +137,6 @@
       </footer>
     </aside>
   </main>
-  <script type="module" src="./app.js?v=20261231b"></script>
+  <script type="module" src="./app.js?v=20261231c"></script>
 </body>
 </html>

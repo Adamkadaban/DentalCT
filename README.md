@@ -22,14 +22,13 @@ Go to [3dct.hackback.zip](https://3dct.hackback.zip) and drop in a scan:
 - **DICOM**, as a `.zip`, a folder or loose files. Any scanner's software can export this.
 - **NIfTI, NRRD or MetaImage**, as a single file.
 
+No scan at hand? **Try an example** opens a public one.
+
 Project files that only the scanner's own software can read, such as i-CAT's `.xstd`, won't open. Export DICOM instead.
 Most testing was on Carestream scans; if yours looks wrong, please open an issue.
 
 Finding teeth takes seconds on a dedicated GPU and a few minutes without one. The first time, it also downloads about
 125 MB of models. **Save results** makes a small file that skips this step next time, on any computer.
-
-On ten labelled scans it hadn't seen, the teeth it drew overlapped the experts' labels by 89% (median Dice). The lowest was
-78%, in a mouth with a lot of metal.
 
 ## X-rays
 
@@ -61,6 +60,9 @@ How it did on X-rays it never saw in training, checked against dentists' labels:
 This is a hobby project, not a medical device. The labels are automatic, nobody has checked them, and some will be
 wrong. Ask a dentist before acting on anything you see here.
 
+On ten labelled CT scans it hadn't seen, the teeth it drew overlapped the experts' labels by 89% (median Dice). The lowest
+was 78%, in a mouth with a lot of metal. For X-rays, see [above](#x-rays).
+
 ## Development
 
 The site is static, so any web server works:
@@ -81,12 +83,13 @@ node tools/test_formats_ui.cjs                           # file formats, in Chro
 
 - `web/` is the site. Pushing to `main` publishes it.
 - `tools/xray/` trains and scores the X-ray model.
-- `tools/export_onnx.py` converts the CT models, and `tools/render_demo.cjs` makes the pictures.
+- `tools/export_onnx.py` converts the CT models, `tools/render_demo.cjs` makes the pictures, and
+  `tools/make_example.py` the example scan.
 - `src/dentalct/` is a Python reader for the same scans, and [`lab/`](docs/lab.md) an older experiment.
 
 Never commit scans. `.gitignore` covers the usual formats.
 
 ## License
 
-Code: [MIT](LICENSE). The X-ray models are for non-commercial use only, because some of its training data is. See
+Code: [MIT](LICENSE). The X-ray models are for non-commercial use only, because some of their training data is. See
 [models and data](web/models/NOTICE.md).

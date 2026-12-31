@@ -23,8 +23,14 @@ const { serve, launch } = require("./browser.cjs");
       return wrong;
     }, raw);
     assert.deepEqual(wrong, []); console.log(`${Object.keys(cases).length} variants open on the page and in the worker`);
-    await page.locator("#file").setInputFiles({ name: "film.png", mimeType: "image/png", buffer: fs.readFileSync(path.join(__dirname, "../web/xray/example.png")) });
-    await page.waitForFunction(() => /X-ray page/.test(document.querySelector("#status").textContent));
+    const film = { name: "film.png", mimeType: "image/png", buffer: fs.readFileSync(path.join(__dirname, "../web/xray/example.png")) };
+    for (const [films, text] of [[[film], "film.png is a single X-ray. Open it on the X-ray page."], [[film, { ...film, name: "film2.png" }], "Those are X-rays. Open them on the X-ray page."]]) {
+      await page.locator("#file").setInputFiles(films); await page.waitForFunction((t) => document.querySelector("#status").textContent === t, text); assert.equal(await page.locator("#status a").getAttribute("href"), "./xray/");
+    }
+    // The public example comes with its results, so it needs no models.
+    const models = []; page.on("request", (r) => { if (/\.onnx/.test(r.url())) models.push(r.url()); });
+    await page.click("#example"); await page.waitForFunction(() => dentalct.finder?.phase === "done", null, { timeout: 240000 });
+    const example = await page.evaluate(() => ({ teeth: dentalct.anatomy.teeth.length, pulp: dentalct.anatomy.hasPulp, canal: dentalct.anatomy.hasCanal, look: dentalct.look })); assert.ok(example.teeth >= 28 && example.pulp && example.canal && example.look === "teeth", JSON.stringify(example)); assert.deepEqual(models, []); console.log("the example opens with", example.teeth, "teeth");
     if (process.argv[2]) {
       const began = Date.now(); await page.locator("#file").setInputFiles(process.argv[2]); await page.waitForFunction(() => dentalct.view?.settled || document.querySelector("#status").classList.contains("error"), null, { timeout: 180000 });
       assert.ok(await page.evaluate(() => !!dentalct.volume), await page.locator("#status").textContent()); console.log(path.basename(process.argv[2]), Date.now() - began, "ms to 3D");

@@ -1,7 +1,7 @@
-import { View2D, outline } from "../view2d.mjs?v=20261231b";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, lookAt, halfFloats } from "./image.mjs?v=20261231b";
-import { MODEL } from "./model.mjs?v=20261231b";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261231b";
+import { View2D, outline } from "../view2d.mjs?v=20261231c";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, lookAt, halfFloats } from "./image.mjs?v=20261231c";
+import { MODEL } from "./model.mjs?v=20261231c";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20261231c";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, CHECK = Object.keys(KINDS).filter((k) => KINDS[k].range), WORK = Object.keys(KINDS).filter((k) => !KINDS[k].range);
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -95,18 +95,19 @@ function row(film, f, number) {
   const context = thumb.getContext("2d"); context.scale(120 / side, 120 / side); context.translate(side / 2 - cx, side / 2 - cy); context.drawImage(view.image, 0, 0); context.lineJoin = "round"; if (weak(f)) context.setLineDash([side / 12, side / 18]);
   for (const [color, width] of [["rgba(0,0,0,.45)", 16], [KINDS[f.kind].color, 28]]) { context.strokeStyle = color; context.lineWidth = side / width; context.stroke(f.path); }
   const x = (a + c) / 2 / film.width, y = (b + d) / 2 / film.height; const either = maybeFilling(film, f); title.textContent = `${number}. ${either ? "Filling or cavity" : KINDS[f.kind].one}`;
-  note.textContent = `${y < 0.5 ? "Upper" : "Lower"} ${x < 0.4 ? "left" : x > 0.6 ? "right" : "middle"}${either ? ", above a root canal" : f.kind === "caries" && !film.plan.panoramic ? `, ${MODEL.strength(f.peak).toLowerCase()} signal` : ""}`;
+  // The place in the picture, not in the mouth: X-rays usually show the patient's right on the left.
+  note.textContent = `${y < 0.5 ? "Top" : "Bottom"} ${x < 0.4 ? "left" : x > 0.6 ? "right" : "middle"} of the picture${either ? ", next to a root canal filling" : f.kind === "caries" && !film.plan.panoramic ? `. ${MODEL.strength(f.peak)} to the model.` : ""}`;
   text.append(title, note); button.append(thumb, text); button.setAttribute("aria-pressed", String(f === S.picked)); item.mark = f; item.append(button);
   button.onclick = () => f === S.picked ? (view.fit(), pick(null)) : pick(f); button.onpointerenter = () => hover(f); button.onpointerleave = () => hover(null); return item;
 }
 function render() {
   const film = S.current; if (!film) return;
-  const all = passing(film), list = all.filter((f) => toCheck(f) && $(`#show-${f.kind}`).checked), done = !!film.found; $("#working").hidden = done; $("#results").hidden = $("#layers").hidden = !done; $("#info").textContent = film.name;
+  const all = passing(film), list = all.filter((f) => toCheck(f) && $(`#show-${f.kind}`).checked), done = !!film.found; $("#working").hidden = done; $("#results").hidden = $("#layers").hidden = !done; $("#info").textContent = $("#film-name").textContent = film.name;
   if (done) {
     if (S.picked && !all.includes(S.picked)) S.picked = null;
     const teeth = film.hasTeeth, checks = all.filter(toCheck).length;
-    $("#summary").textContent = !teeth ? "No teeth found" : checks ? `${checks} thing${checks === 1 ? "" : "s"} to check` : "Nothing marked to check";
-    $("#summary-note").textContent = !teeth ? "Is this a dental X-ray?" : checks ? "Marks can be wrong, and problems can be missed. Not a diagnosis." : "Problems can still be missed. Not a diagnosis.";
+    $("#summary").textContent = !teeth ? "No teeth found" : checks ? `${checks} thing${checks === 1 ? "" : "s"} to check` : "No cavities or root tip problems marked";
+    $("#summary-note").textContent = !teeth ? "Is this a dental X-ray?" : checks ? "Marks can be wrong, and problems can be missed. Not a diagnosis." : `That isn't an all-clear. ${film.plan.panoramic ? "On panoramics it misses about half of them" : "It can miss them"}. Not a diagnosis.`;
     $("#tips-note").hidden = film.plan.panoramic || all.some((f) => f.kind === "lesion"); $("#hide").setAttribute("aria-pressed", String(S.clean));
     $("#findings").replaceChildren(...list.map((f, i) => row(film, f, i + 1)));
     for (const kind in KINDS) { const n = all.filter((f) => f.kind === kind).length; $(`#count-${kind}`).textContent = n; $(`#show-${kind}`).closest("label").classList.toggle("none", !n); }
@@ -130,7 +131,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20261231b", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20261231c", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -153,7 +154,7 @@ function thumbnail(film) {
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
 let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261231b").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
+const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20261231c").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {

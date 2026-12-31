@@ -1,14 +1,14 @@
-import { makeSampler } from "./sampler.js?v=20261231b";
-import { parseOverlays } from "./overlays.js?v=20261231b";
-import { scanFingerprint } from "./fingerprint.mjs?v=20261231b";
-import { MODELS, modelGrid, resampleForModel, unflipYX, pulpRegion, tileStarts } from "./autoseg.mjs?v=20261231b";
-import { buildAnatomy, pulpProbability } from "./anatomy.mjs?v=20261231b";
-import { encodeResults, decodeResults, looksLikeResults } from "./results-file.mjs?v=20261231b";
-import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "./slice-math.mjs?v=20261231b";
-import { View2D } from "./view2d.mjs?v=20261231b";
-import { planeSection, obliqueSection, sectionOutlines, panoramicOutlines } from "./sections.mjs?v=20261231b";
-import { drawChart } from "./chart.mjs?v=20261231b";
-import { toothLength, canalGap, cheekSide } from "./measure.mjs?v=20261231b";
+import { makeSampler } from "./sampler.js?v=20261231c";
+import { parseOverlays } from "./overlays.js?v=20261231c";
+import { scanFingerprint } from "./fingerprint.mjs?v=20261231c";
+import { MODELS, modelGrid, resampleForModel, unflipYX, pulpRegion, tileStarts } from "./autoseg.mjs?v=20261231c";
+import { buildAnatomy, pulpProbability } from "./anatomy.mjs?v=20261231c";
+import { encodeResults, decodeResults, looksLikeResults } from "./results-file.mjs?v=20261231c";
+import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "./slice-math.mjs?v=20261231c";
+import { View2D } from "./view2d.mjs?v=20261231c";
+import { planeSection, obliqueSection, sectionOutlines, panoramicOutlines } from "./sections.mjs?v=20261231c";
+import { drawChart } from "./chart.mjs?v=20261231c";
+import { toothLength, canalGap, cheekSide } from "./measure.mjs?v=20261231c";
 
 const $ = (selector) => document.querySelector(selector), $$ = (selector) => [...document.querySelectorAll(selector)];
 const PLANES = ["axial", "coronal", "sagittal"], AXIS = { axial: 0, coronal: 1, sagittal: 2 };
@@ -19,7 +19,7 @@ const S = {
   anatomy: null, selected: 0, hovered: 0, look: "bone", facts: new Map(),
   index: { axial: 0, coronal: 0, sagittal: 0 }, wc: 1048, ww: 4096, tab: "review", ruler: false, arch: 0.5, pano: null,
   view: null, busy: false, generation: 0, gpu: undefined,
-  finder: null, job: 0, result: null, resultNote: "", pendingResults: null,
+  finder: null, job: 0, result: null, resultNote: "", pendingResults: null, example: "",
 };
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // Falls back to 0.15 for layout only; nothing is shown in mm unless the scan states its voxel size.
@@ -293,7 +293,7 @@ function fieldOfView(volume, [z, y, x]) {
 async function probeGpu() {
   if (S.gpu !== undefined) return S.gpu;
   if (!navigator.gpu || new URLSearchParams(location.search).get("gpu") === "off") return (S.gpu = null);
-  const worker = new Worker("./segment-worker.js?v=20261231b", { type: "module" });
+  const worker = new Worker("./segment-worker.js?v=20261231c", { type: "module" });
   S.gpu = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), 15000), done = (value) => { clearTimeout(timer); resolve(value); };
     worker.onmessage = ({ data }) => { if (data.phase === "probe") done(data.gpu); };
@@ -312,7 +312,7 @@ async function startView() {
   if (job !== S.viewJob) return;
   let view = null;
   try {
-    const { initVolume } = await import("./vol3d.js?v=20261231b");
+    const { initVolume } = await import("./vol3d.js?v=20261231c");
     view = await initVolume($("#volume-canvas"), { volume: S.volume, shape: S.meta.shape, spacing: S.meta.spacing_mm || [0.15, 0.15, 0.15], fov: S.cutByScan, cancelled: () => job !== S.viewJob, detail: gpu?.rate > FAST ? "full" : "half" }, {
       onPick: (id) => { if (id > 0) selectTooth(id, { camera: false }); else if (id < 0 && S.selected) selectTooth(0); },
       onHover: (id) => hover(id, true), label: (id) => { const t = S.anatomy?.tooth(id); return t ? `#${t.universal} ${t.anatomy}` : ""; },
@@ -403,7 +403,7 @@ function updateCard() {
 function setAnatomy(anatomy, { upgrade = false } = {}) {
   S.anatomy = anatomy; S.facts.clear();
   if (anatomy) anatomy.stamp = ++S.stamp || (S.stamp = 1);
-  if (!upgrade) { S.selected = 0; S.hovered = 0; S.look = "bone"; S.lookBefore = null; for (const id of ["#upper", "#lower"]) $(id).setAttribute("aria-pressed", "true"); }
+  if (!upgrade) { S.selected = 0; S.hovered = 0; S.look = anatomy && S.example || "bone"; if (anatomy) S.example = ""; S.lookBefore = null; for (const id of ["#upper", "#lower"]) $(id).setAttribute("aria-pressed", "true"); }
   if (anatomy && S.traced.arch.length < 2) { const arch = archFromTeeth(anatomy.teeth); if (arch) { S.traced.arch = arch; S.pano = S.archFrame = null; } }
   if (S.pano) { S.pano.lines = null; S.pano.pending = false; }
   S.view?.setAnatomy(anatomy); S.view?.setSelection(S.selected, COLORS.accent); configureView();
@@ -480,7 +480,7 @@ function stopFinding() { S.job++; S.worker?.terminate(); S.worker = null; S.canc
 async function runModel(name, job, backend, region, small) {
   const model = MODELS[name], { volume, meta } = S, grid = modelGrid(model, meta.shape, meta.spacing_mm), shape = grid.map((g) => g.size);
   const input = await resampleForModel(volume, meta.shape, grid, model.flipYX, () => job !== S.job);
-  const worker = S.worker = new Worker("./segment-worker.js?v=20261231b", { type: "module" }), gpu = backend === "gpu";
+  const worker = S.worker = new Worker("./segment-worker.js?v=20261231c", { type: "module" }), gpu = backend === "gpu";
   try {
     return await new Promise((resolve, reject) => {
       let watchdog = 0;
@@ -576,7 +576,7 @@ async function saveResults() {
 
 // ---------- opening files ----------
 async function decodeScan(files) {
-  const worker = new Worker("./worker.js?v=20261231b", { type: "module" });
+  const worker = new Worker("./worker.js?v=20261231c", { type: "module" });
   try {
     return await new Promise((resolve, reject) => {
       worker.onerror = (event) => reject(new Error(event.message || "the decoder failed"));
@@ -610,7 +610,10 @@ async function loadScan(files) {
     updateUI(); $("#progress").hidden = false; $("#progress").value = 0; status("Opening…");
     // The current scan and any running work stay untouched until the new one has decoded.
     showScan({ ...await decodeScan(files), name });
-  } catch (error) { status(error.xray ? `${name} ${error.many ? "holds X-rays" : "is a single X-ray"}. Open ${error.many ? "them" : "it"} on the X-ray page.` : `Couldn't open ${name}: ${error.message}.`, true); }
+  } catch (error) {
+    S.example = ""; if (!error.xray) status(`Couldn't open ${name}: ${error.message}.`, true);
+    else { status(`${error.many ? "Those are X-rays. Open them" : `${name} is a single X-ray. Open it`} on the `, true); const link = document.createElement("a"); link.href = "./xray/"; link.textContent = "X-ray page"; $("#status").append(link, "."); }
+  }
   finally { S.busy = false; $("#progress").hidden = true; updateUI(); redraw(); }
 }
 // Everything in a drop, with folders opened up: [{file, path}].
@@ -649,7 +652,7 @@ function setTab(tab) {
 function updateUI() {
   const loaded = !!S.volume, found = !!S.anatomy?.teeth.length;
   $("#drop").hidden = $("#site").hidden = loaded; for (const id of ["#workspace", "#tabs", "#tools", "#open"]) $(id).hidden = !loaded;
-  $("#open").disabled = $("#choose").disabled = $("#choose-folder").disabled = S.busy; $("#pending-results").hidden = !S.pendingResults || loaded;
+  $("#open").disabled = $("#choose").disabled = $("#choose-folder").disabled = $("#example").disabled = S.busy; $("#pending-results").hidden = !S.pendingResults || loaded;
   for (const e of $$(".needs-teeth")) e.hidden = !found;
   const flat = S.traced.arch.length < 2, tab = $("[data-tab=panoramic]"); tab.disabled = flat; tab.title = flat ? "Needs the teeth found first" : "";
   // Only offer what affects the tab in view.
@@ -683,6 +686,12 @@ obliqueView = new View2D($("#oc"), { mm: () => { const pixel = Math.min(mm(0), m
 $("#choose-folder").onclick = () => $("#folder").click();
 $("#folder").onchange = (event) => { const files = [...event.target.files]; event.target.value = ""; openFiles(files); };
 $("#open").onclick = $("#choose").onclick = $("#finder-open").onclick = () => $("#file").click();
+// A public scan with its results, so that nothing has to be found and no models have to be downloaded.
+$("#example").onclick = async () => {
+  if (S.busy) return; S.busy = true; updateUI(); $("#progress").hidden = false; $("#progress").removeAttribute("value"); status("Downloading the example…"); let files = null;
+  try { files = await Promise.all([["scan.nii.gz", "Example scan"], ["scan.dentalct", "Example scan.dentalct"]].map(async ([file, name]) => { const response = await fetch(`./example/${file}?v=20261231c`); if (!response.ok) throw new Error(); return new File([await response.blob()], name); })); } catch { status("The example didn't download.", true); }
+  S.busy = false; $("#progress").hidden = true; updateUI(); if (files) { S.example = $("#showcase").dataset.show; await openFiles(files); } // opens in the look its preview had
+};
 $("#file").onchange = (event) => { const files = [...event.target.files]; event.target.value = ""; openFiles(files); };
 addEventListener("dragover", (event) => { event.preventDefault(); document.body.classList.add("dragging"); });
 addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("dragging"); });

@@ -61,10 +61,11 @@ These sets were only used for testing, never for training:
 The example bitewing comes from *ACTA-Bw25-RefStd*, and the example panoramic from the test part of Mureșanu et al. above. Outlines
 were added.
 
-## Pictures
+## Example scan
 
-The example CT on the front page and in the README is case 600 of *MMDental*, Wang et al.,
-doi:10.6084/m9.figshare.28505276. CC BY 4.0. It was cropped and rendered in DentalCT.
+The example CT, which is also in the pictures on the front page and in the README, is case 382 of *MMDental*, Wang et al.,
+doi:10.6084/m9.figshare.28505276. CC BY 4.0. It was cropped to the jaws and stored more coarsely with
+`tools/make_example.py`, and DentalCT labelled its teeth.
 
 ## File readers
 

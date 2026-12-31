@@ -1,8 +1,8 @@
 // Reads scans and X-rays from the files dental software exports. Files are recognised by content, not
 // by name. Volumes come out as Int16 (z up, y to the back, x to the patient's left), whatever way
 // the file stored them. Decoders for compressed DICOM load only when a file needs one.
-import * as parserModule from "./vendor/dicomParser.min.js?v=20261231b";
-import * as zipModule from "./vendor/jszip.min.js?v=20261231b";
+import * as parserModule from "./vendor/dicomParser.min.js?v=20261231c";
+import * as zipModule from "./vendor/jszip.min.js?v=20261231c";
 
 // Both are classic scripts: browsers get a global, Node a module.
 const dicomParser = globalThis.dicomParser || parserModule.default, JSZip = globalThis.JSZip || zipModule.default;
@@ -48,10 +48,10 @@ async function wasmFile(name) {
   const response = await fetch(url); if (!response.ok) throw new Error("a decoder didn't download"); return response.arrayBuffer();
 }
 const codec = {
-  lossless: () => once("lossless", async () => { const { Decoder } = await import("./vendor/lossless-min.js?v=20261231b"), decoder = new Decoder(); return (bytes) => { const out = decoder.decode(bytes.buffer, bytes.byteOffset, bytes.length); return new Uint8Array(out.buffer, out.byteOffset || 0, out.byteLength); }; }),
-  jpegls: () => once("jpegls", async () => wasmDecoder((await import("./vendor/codecs/charls.js?v=20261231b")).default, "charls.wasm", "JpegLSDecoder")),
-  jpeg2000: () => once("jpeg2000", async () => wasmDecoder((await import("./vendor/codecs/openjpeg.js?v=20261231b")).default, "openjpeg.wasm", "J2KDecoder")),
-  jpeg12: () => once("jpeg12", async () => wasmDecoder((await import("./vendor/codecs/jpeg12.js?v=20261231b")).default, "jpeg12.wasm", "JPEGDecoder")),
+  lossless: () => once("lossless", async () => { const { Decoder } = await import("./vendor/lossless-min.js?v=20261231c"), decoder = new Decoder(); return (bytes) => { const out = decoder.decode(bytes.buffer, bytes.byteOffset, bytes.length); return new Uint8Array(out.buffer, out.byteOffset || 0, out.byteLength); }; }),
+  jpegls: () => once("jpegls", async () => wasmDecoder((await import("./vendor/codecs/charls.js?v=20261231c")).default, "charls.wasm", "JpegLSDecoder")),
+  jpeg2000: () => once("jpeg2000", async () => wasmDecoder((await import("./vendor/codecs/openjpeg.js?v=20261231c")).default, "openjpeg.wasm", "J2KDecoder")),
+  jpeg12: () => once("jpeg12", async () => wasmDecoder((await import("./vendor/codecs/jpeg12.js?v=20261231c")).default, "jpeg12.wasm", "JPEGDecoder")),
 };
 async function wasmDecoder(create, file, kind) {
   const module = await create({ wasmBinary: await wasmFile(file) });
@@ -353,6 +353,7 @@ export async function readScan(files, progress = () => {}) {
   // Opening hundreds of loose files twice would be slow, so only a few are looked at up front.
   await open(files.length > 40 ? files.map((f) => ({ ...f, kind: /\.zip$/i.test(f.name) ? "zip" : "file" })) : files, 0);
   const tracing = entries.find((e) => /Analyses\/.*\.xml$/i.test(e.name)); if (tracing) xml = new TextDecoder().decode(await tracing.bytes());
+  if (entries.length > 1 && entries.every((e) => /\.(jpe?g|png|tiff?|bmp)$/i.test(e.name))) throw singleImage(true);
   let scan = null;
   for (const entry of entries.filter((e) => /\.(nii|nii\.gz|nrrd|nhdr|mha|mhd)$/i.test(e.name) || entries.length < 5)) {
     let bytes = await entry.bytes(), kind = kindOf(bytes, entry.name); if (kind === "gzip") { bytes = await inflate(bytes, "gzip"); kind = kindOf(bytes, entry.name); }

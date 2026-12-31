@@ -15,6 +15,9 @@ data/
 *.npy
 *.nii
 *.nii.gz
+# The one exception: the openly licensed example on the site
+!/web/example/scan.nii.gz
+!/web/example/scan.dentalct
 
 # --- Python ---
 .venv/

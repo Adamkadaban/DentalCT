@@ -19,7 +19,7 @@ export const MODEL = {
   },
   // On held-out bitewings, a median of 8, 7, 2 and 1 of 8 dentists had marked spots with these scores.
   // It is the model's score, not the chance or the depth of a cavity.
-  strength: (peak) => peak >= 0.7 ? "Strong" : peak >= 0.55 ? "Medium" : peak >= 0.35 ? "Weak" : "Very weak",
+  strength: (peak) => peak >= 0.7 ? "Clear" : peak >= 0.55 ? "Fairly clear" : peak >= 0.35 ? "Unclear" : "Very unclear",
   quality: [
     "Tested on X-rays the models never saw in training, against dentists’ labels.",
     "Bitewings: at one clinic it found 34 of 56 cavities between teeth that reached the dentin and 21 of 96 that were only in the enamel. It wrongly marked 4 of 217 healthy surfaces. On films from Dutch practices it found 246 of 400 cavities beside fillings.",
