@@ -15,6 +15,8 @@ Weights are stored as 16-bit floats; nothing else was changed.
   Cite Zhang et al., *J Dent* 2026, doi:10.1016/j.jdent.2026.106643.
   https://github.com/simzhangbest/TAPSeg
 
+The teeth were tested, not trained, on ten scans of *STS-Tooth*, Wang et al., doi:10.5281/zenodo.10597292. CC BY 4.0.
+
 ## X-ray models
 
 **`../xray/small.onnx`** (bitewings and periapicals), **`../xray/panoramic.onnx`** and **`../xray/kind.bin`** (which kind of

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { MODELS, modelGrid, tileStarts, tileOwners, edgeFlush, unflipYX, numberingWarning, pulpRegion, CLASS_TO_LABEL, universal } from "../web/autoseg.mjs";
-import { buildAnatomy, dropStrays, cleanTooth, joinCanal, packLabels, pulpProbability, fieldSampler } from "../web/anatomy.mjs";
+import { buildAnatomy, dropStrays, joinCrowns, cleanTooth, joinCanal, packLabels, pulpProbability, fieldSampler } from "../web/anatomy.mjs";
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
@@ -129,6 +129,18 @@ test("teeth and canal pieces up in the skull are dropped, lone teeth in the jaw 
   assert.deepEqual([at(24, 8), at(24, 18), at(24, 70), at(104, 8)], [41, 40, 33, 0]); assert.ok(Math.abs(level - 23.5) < 1); assert.equal(packed[(104 * 20 + 10) * 80 + 8] & 255, 18, "the saved result stays as predicted");
   const chance = new Uint8Array(100 * 60); chance.fill(200, 10 * 60, 11 * 60); chance.fill(200, 90 * 60, 91 * 60);
   const canal = joinCanal(chance, [100, 1, 60], { highest: 50 }); assert.ok(canal[10 * 60 + 5]); assert.ok(!canal[90 * 60 + 5]);
+});
+
+test("a metal crown joins the tooth under it, not the one it bites on, and an implant stays apart", () => {
+  const shape = [84, 30, 100], [Z, Y, X] = shape, CROWN = 9, cls = (u) => CLASS_TO_LABEL.indexOf(u), mouth = (natural) => {
+    const labels = new Uint8Array(Z * Y * X), post = (c, x, z0, z1, r) => { for (let k = z0; k < z1; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) if (Math.hypot(j - 15, i - x) <= r) labels[(k * Y + j) * X + i] = c; };
+    for (const [n, x] of [10, 26, 42, 58, 74, 90].entries()) if (natural || n === 2) { if (n !== 2) post(cls(4 + n), x, 43, 72, 6); post(cls(29 - n), x, 12, 43, 6); } // #4 to #9 over #29 to #24
+    post(cls(6), 42, 56, 82, 4); post(CROWN, 42, 43, 56, 6); if (natural) post(CROWN, 90, 12, 43, 6); return packLabels(labels);
+  }, count = (packed, test) => packed.reduce((n, v, p) => n + (test(v & 255, Math.floor(p / (Y * X)), p % X) ? 1 : 0), 0);
+  const packed = mouth(true), joined = joinCrowns(packed, shape, 0.5), crown = count(packed, (c, k) => c === CROWN && k >= 43); assert.ok(crown > 1000);
+  assert.equal(count(joined, (c, k, i) => c === cls(6)), count(packed, (c) => c === cls(6)) + crown, "all of the crown"); assert.equal(count(joined, (c) => c === cls(27)), count(packed, (c) => c === cls(27)), "none for the tooth below");
+  assert.equal(count(joined, (c, k) => c === CROWN && k < 43), count(packed, (c, k) => c === CROWN && k < 43), "the implant"); assert.equal(count(packed, (c, k) => c === CROWN && k >= 43), crown, "the saved result stays as predicted");
+  const alone = mouth(false); assert.deepEqual(joinCrowns(alone, shape, 0.5), alone, "without natural teeth nearby it isn't clear where the jaws meet");
 });
 
 test("a canal is joined through a faint stretch but not extended from faint voxels alone", () => {

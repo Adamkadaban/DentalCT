@@ -1,8 +1,8 @@
 // Reads scans and X-rays from the files dental software exports. Files are recognised by content, not
 // by name. Volumes come out as Int16 (z up, y to the back, x to the patient's left), whatever way
 // the file stored them. Decoders for compressed DICOM load only when a file needs one.
-import * as parserModule from "./vendor/dicomParser.min.js?v=20261231a";
-import * as zipModule from "./vendor/jszip.min.js?v=20261231a";
+import * as parserModule from "./vendor/dicomParser.min.js?v=20261231b";
+import * as zipModule from "./vendor/jszip.min.js?v=20261231b";
 
 // Both are classic scripts: browsers get a global, Node a module.
 const dicomParser = globalThis.dicomParser || parserModule.default, JSZip = globalThis.JSZip || zipModule.default;
@@ -48,10 +48,10 @@ async function wasmFile(name) {
   const response = await fetch(url); if (!response.ok) throw new Error("a decoder didn't download"); return response.arrayBuffer();
 }
 const codec = {
-  lossless: () => once("lossless", async () => { const { Decoder } = await import("./vendor/lossless-min.js?v=20261231a"), decoder = new Decoder(); return (bytes) => { const out = decoder.decode(bytes.buffer, bytes.byteOffset, bytes.length); return new Uint8Array(out.buffer, out.byteOffset || 0, out.byteLength); }; }),
-  jpegls: () => once("jpegls", async () => wasmDecoder((await import("./vendor/codecs/charls.js?v=20261231a")).default, "charls.wasm", "JpegLSDecoder")),
-  jpeg2000: () => once("jpeg2000", async () => wasmDecoder((await import("./vendor/codecs/openjpeg.js?v=20261231a")).default, "openjpeg.wasm", "J2KDecoder")),
-  jpeg12: () => once("jpeg12", async () => wasmDecoder((await import("./vendor/codecs/jpeg12.js?v=20261231a")).default, "jpeg12.wasm", "JPEGDecoder")),
+  lossless: () => once("lossless", async () => { const { Decoder } = await import("./vendor/lossless-min.js?v=20261231b"), decoder = new Decoder(); return (bytes) => { const out = decoder.decode(bytes.buffer, bytes.byteOffset, bytes.length); return new Uint8Array(out.buffer, out.byteOffset || 0, out.byteLength); }; }),
+  jpegls: () => once("jpegls", async () => wasmDecoder((await import("./vendor/codecs/charls.js?v=20261231b")).default, "charls.wasm", "JpegLSDecoder")),
+  jpeg2000: () => once("jpeg2000", async () => wasmDecoder((await import("./vendor/codecs/openjpeg.js?v=20261231b")).default, "openjpeg.wasm", "J2KDecoder")),
+  jpeg12: () => once("jpeg12", async () => wasmDecoder((await import("./vendor/codecs/jpeg12.js?v=20261231b")).default, "jpeg12.wasm", "JPEGDecoder")),
 };
 async function wasmDecoder(create, file, kind) {
   const module = await create({ wasmBinary: await wasmFile(file) });

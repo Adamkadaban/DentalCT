@@ -1,7 +1,7 @@
 // Turns raw model output into the anatomy the viewer draws: smooth per-tooth probability fields
 // (not voxel labels), cleaned teeth, pulp assigned to teeth, joined canals and an upper/lower map.
 // Fields are 0..255; a boundary is where a field crosses 127.5. Arrays are z,y,x.
-import { MODELS, modelGrid, yielder, CLASS_TO_LABEL, TOOTH_INFO, numberingWarning } from "./autoseg.mjs?v=20261231a";
+import { MODELS, modelGrid, yielder, CLASS_TO_LABEL, TOOTH_INFO, numberingWarning } from "./autoseg.mjs?v=20261231b";
 
 export const EDGE = 127.5, LEFT_CANAL = 240, RIGHT_CANAL = 241;
 const JAW_LOWER = 1, JAW_UPPER = 2;
@@ -129,12 +129,68 @@ export function dropStrays(teeth, shape, spacing) {
   return { teeth: kept, level };
 }
 
+// A tilted, slightly bent surface through points [y, x, height, weight], as a function of (y, x). Points far
+// from the others count little.
+function surface(points, Y, X) {
+  const at = (y, x) => [1, (y - Y / 2) / 50, (x - X / 2) / 50, ((y - Y / 2) / 50) ** 2, ((x - X / 2) / 50) ** 2], n = 5; let fit = null, weight = points.map((p) => p[3]);
+  const height = (y, x) => at(y, x).reduce((sum, t, k) => sum + t * fit[k], 0);
+  for (let round = 0; round < 20; round++) {
+    const m = Array.from({ length: n }, (_, a) => Float64Array.from({ length: n + 1 }, (_, b) => a === b ? 1e-3 : 0));
+    points.forEach(([y, x, v], i) => { const t = at(y, x); for (let a = 0; a < n; a++) { for (let b = 0; b < n; b++) m[a][b] += weight[i] * t[a] * t[b]; m[a][n] += weight[i] * t[a] * v; } });
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (b !== a) { const f = m[b][a] / m[a][a]; for (let k = a; k <= n; k++) m[b][k] -= f * m[a][k]; }
+    fit = m.map((row, a) => row[n] / row[a]); weight = points.map(([y, x, v, w]) => w / (1 + ((v - height(y, x)) / 3) ** 2));
+  }
+  return height;
+}
+// The model calls metal crowns and bridges just that, so a crowned tooth would end at its neck. This gives
+// the metal to the teeth under it. Upper and lower crowns touch, so it is first split where the jaws meet: a
+// surface through the biting ends of the natural teeth. With fewer than four of those near, a piece stays as
+// it is, and so do implants and the middle of a bridge, where there is no tooth. Returns packed labels.
+export function joinCrowns(teeth, shape, spacing) {
+  const [Z, Y, X] = shape, S = Y * X, n = teeth.length, isMetal = (p) => { const c = teeth[p] & 255; return c === 8 || c === 9; }, toothAt = (p) => { const id = CLASS_TO_LABEL[teeth[p] & 255]; return id <= 32 ? id : 0; };
+  const metal = []; for (let p = 0; p < n; p++) if (isMetal(p)) metal.push(p); if (!metal.length) return teeth;
+  const sides = (p) => { const i = p % X, j = Math.floor(p / X) % Y, out = []; if (i) out.push(p - 1); if (i < X - 1) out.push(p + 1); if (j) out.push(p - X); if (j < Y - 1) out.push(p + X); if (p >= S) out.push(p - S); if (p < n - S) out.push(p + S); return out; };
+  // Every tooth: seen from above, its size at each height, and how much metal it touches.
+  const all = new Map();
+  for (let p = 0; p < n; p++) { const id = toothAt(p); if (!id) continue; let t = all.get(id); if (!t) all.set(id, t = { flat: new Uint8Array(S), rows: new Uint32Array(Z), size: 0, touch: 0 }); t.flat[p % S] = 1; t.rows[Math.floor(p / S)]++; t.size++; }
+  for (const p of metal) for (const q of sides(p)) { const t = all.get(toothAt(q)); if (t) t.touch++; }
+  const ends = [];
+  for (const [id, t] of all) {
+    if (t.size * spacing ** 3 < 150) continue; const step = id <= 16 ? 1 : -1; let k = step > 0 ? 0 : Z - 1, left = t.size * 0.01, y = 0, x = 0, m = 0; for (; (left -= t.rows[k]) > 0;) k += step;
+    for (let q = 0; q < S; q++) if (t.flat[q]) { y += Math.floor(q / X); x += q % X; m++; } ends.push([y / m, x / m, k, t.touch * spacing ** 2 < 6 ? 1 : 0.1]);
+  }
+  if (ends.length < 6) return teeth;
+  const bite = surface(ends, Y, X), natural = ends.filter(([y, x, k, w]) => w === 1 && Math.abs(k - bite(y, x)) * spacing <= 3), upper = new Uint8Array(n), seen = new Uint8Array(n), owner = new Uint8Array(n);
+  const spread = (start, done, same) => { const piece = [start]; done[start] = 1; for (const p of piece) for (const q of sides(p)) if (!done[q] && isMetal(q) && same(q)) { done[q] = 1; piece.push(q); } return piece; }, whole = new Uint8Array(n);
+  for (const start of metal) if (!whole[start]) { // what sticks out a little across the bite still belongs to the rest
+    const piece = spread(start, whole, () => true); let up = 0; for (const p of piece) if (Math.floor(p / S) > bite(Math.floor(p / X) % Y, p % X)) { upper[p] = 1; up++; }
+    const share = up / piece.length; if (share < 0.2 || share > 0.8) for (const p of piece) upper[p] = share > 0.5 ? 1 : 0;
+  }
+  for (const start of metal) if (!seen[start]) {
+    const jaw = upper[start], piece = spread(start, seen, (q) => upper[q] === jaw); if (piece.length * spacing ** 3 < 5) continue;
+    const flat = new Uint8Array(S); for (const p of piece) flat[p % S] = 1; const spots = []; for (let q = 0; q < S; q++) if (flat[q]) spots.push([q, Math.floor(q / X), q % X]);
+    if (natural.filter(([y, x]) => spots.some(([, j, i]) => Math.hypot(j - y, i - x) * spacing < 20)).length < 4) continue;
+    const under = []; for (const [id, t] of all) if ((id <= 16) === !!jaw && t.size * spacing ** 3 >= 100) { let both = 0, own = 0; for (let q = 0; q < S; q++) if (t.flat[q]) { own++; both += flat[q]; } if (both * spacing ** 2 >= 4 && (both >= own * 0.4 || both >= spots.length * 0.6)) under.push([id, t.flat]); }
+    // Each spot goes to the nearest of them. A single crown can be much wider than what is left of its tooth.
+    const wide = Math.hypot(...[1, 2].map((a) => Math.max(...spots.map((v) => v[a])) - Math.min(...spots.map((v) => v[a])))) * spacing, reach = (under.length === 1 && wide < 15 ? Infinity : 3) / spacing, best = new Float32Array(S).fill(Infinity), whose = new Uint8Array(S);
+    for (const [id, own] of under) { const cells = []; for (let q = 0; q < S; q++) if (own[q]) cells.push([Math.floor(q / X), q % X]); for (const [q, j, i] of spots) { let d = Infinity; for (const [b, a] of cells) d = Math.min(d, (b - j) ** 2 + (a - i) ** 2); if (d < best[q]) { best[q] = d; whose[q] = id; } } }
+    for (const p of piece) if (best[p % S] <= reach * reach) owner[p] = whose[p % S];
+  }
+  const out = teeth.slice(), label = Array.from({ length: 33 }, (_, id) => CLASS_TO_LABEL.indexOf(id)), named = (c) => c === 8 || c === 9;
+  for (let p = 0; p < n; p++) {
+    const v = teeth[p], first = named(v & 255), second = named((v >>> 8) & 255); if (!first && !second) continue;
+    const id = owner[p] || (first ? 0 : sides(p).map((q) => owner[q]).find(Boolean)); if (!id) continue;
+    out[p] = (v & 0xffff0000 | (second ? label[id] : (v >>> 8) & 255) << 8 | (first ? label[id] : v & 255)) >>> 0;
+  }
+  return out;
+}
+
 // fov: the scanned cylinder {center: [x, y], radius} in voxels, to flag teeth it cuts through.
 // teeth: packed top-two values on the teeth grid. pulp: probability on the pulp grid, or null.
 export async function buildAnatomy({ shape, spacing, teeth, pulp = null, stop = null, fov = null }) {
   const breathe = yielder(stop), axes = modelGrid(MODELS.teeth, shape, spacing), size = axes.map((g) => g.size), [Z, Y, X] = size, n = Z * Y * X;
   const ratio = spacing.map((s) => MODELS.teeth.spacing / s), toGrid = (zyx) => zyx.map((v, a) => v / ratio[a]);
-  const voxel = MODELS.teeth.spacing ** 3, tidy = dropStrays(teeth, size, MODELS.teeth.spacing); teeth = tidy.teeth;
+  const voxel = MODELS.teeth.spacing ** 3, tidy = dropStrays(teeth, size, MODELS.teeth.spacing); teeth = joinCrowns(tidy.teeth, size, MODELS.teeth.spacing);
 
   // Boxes around each tooth's voxels, padded by two so cleaning and smoothing see the outside.
   const boxes = new Map();

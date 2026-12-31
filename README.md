@@ -28,6 +28,9 @@ Most testing was on Carestream scans; if yours looks wrong, please open an issue
 Finding teeth takes seconds on a dedicated GPU and a few minutes without one. The first time, it also downloads about
 125 MB of models. **Save results** makes a small file that skips this step next time, on any computer.
 
+On ten labelled scans it hadn't seen, the teeth it drew overlapped the experts' labels by 89% (median Dice). The lowest was
+78%, in a mouth with a lot of metal.
+
 ## X-rays
 
 The [X-ray page](https://3dct.hackback.zip/xray/) opens bitewings, periapicals and panoramics (DICOM, TIFF, PNG or JPEG),
