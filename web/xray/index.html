@@ -8,8 +8,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>DentalCT X-ray</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../app.css?v=20261231c">
-  <link rel="stylesheet" href="./xray.css?v=20261231c">
+  <link rel="stylesheet" href="../app.css?v=20270101a">
+  <link rel="stylesheet" href="./xray.css?v=20270101a">
 </head>
 <body>
   <header class="topbar">
@@ -23,15 +23,15 @@
   <section id="drop">
     <div class="pitch">
       <h1>See what’s on a dental X‑ray</h1>
-      <p class="lede">Outlines possible cavities and dark areas at root tips, and shows fillings, crowns, root canal fillings and implants. Runs in your browser, so your X-rays never leave this device.</p>
+      <p class="lede">Marks possible cavities, dark areas at root tips and existing dental work. Numbers the teeth on panoramics, and finds impacted ones and leftover roots. Runs in your browser, so your X-rays never leave this device.</p>
       <div class="row"><button id="choose" class="primary">Open X-rays…</button><button id="example">Try examples</button></div>
       <p class="hint">Or drop them here. Bitewing, periapical or panoramic, as DICOM, TIFF, PNG or JPEG.</p>
       <p class="links">Free, open source and non-commercial. Not a medical device. <a href="https://github.com/Adamkadaban/DentalCT#x-rays" target="_blank" rel="noopener noreferrer">Accuracy</a> <a href="https://github.com/Adamkadaban/DentalCT/blob/main/web/models/NOTICE.md" target="_blank" rel="noopener noreferrer">Data and licenses</a> <a href="https://github.com/Adamkadaban/DentalCT" target="_blank" rel="noopener noreferrer">Source</a></p>
     </div>
-    <figure id="showcase" data-show="bitewing">
-      <div class="stage"><img data-for="panoramic" src="./example-panoramic.webp" width="1280" height="720" alt="Panoramic X-ray with crowns, fillings, root canals and an implant outlined in different colors"><img data-for="bitewing" src="./example.webp" width="1280" height="720" alt="Bitewing X-ray with possible cavities outlined in orange and fillings in blue"></div>
-      <div class="segmented" role="group" aria-label="Example"><button data-example="bitewing" aria-pressed="true">Bitewing</button><button data-example="panoramic" aria-pressed="false">Panoramic</button></div>
-      <figcaption>Examples: <a href="https://doi.org/10.5281/zenodo.15487430" target="_blank" rel="noopener noreferrer">Mureșanu et al.</a> and <a href="https://doi.org/10.48338/VU01-UHGI3K" target="_blank" rel="noopener noreferrer">ACTA-Bw25</a>, CC BY 4.0</figcaption>
+    <figure id="showcase" data-show="panoramic">
+      <div class="stage"><img data-for="panoramic" src="./example-panoramic.webp" width="1280" height="720" alt="Panoramic X-ray with numbered teeth, a possible cavity, a dark area at a root tip, and crowns, fillings and root canal fillings outlined in different colors"><img data-for="periapical" src="./example-periapical.webp" width="1280" height="720" alt="Periapical X-ray with possible cavities outlined in orange, fillings in blue and root canal fillings in green"><img data-for="bitewing" src="./example.webp" width="1280" height="720" alt="Bitewing X-ray with possible cavities outlined in orange and fillings in blue"></div>
+      <div class="segmented" role="group" aria-label="Example"><button data-example="panoramic" aria-pressed="true">Panoramic</button><button data-example="periapical" aria-pressed="false">Periapical</button><button data-example="bitewing" aria-pressed="false">Bitewing</button></div>
+      <figcaption>Examples: <a href="https://doi.org/10.5281/zenodo.15487430" target="_blank" rel="noopener noreferrer">Mureșanu et al.</a>, <a href="https://doi.org/10.5281/zenodo.16645076" target="_blank" rel="noopener noreferrer">DenPAR</a> and <a href="https://doi.org/10.48338/VU01-UHGI3K" target="_blank" rel="noopener noreferrer">ACTA-Bw25</a>, CC BY 4.0</figcaption>
     </figure>
   </section>
 
@@ -60,6 +60,7 @@
       <section>
         <h3>Picture</h3>
         <label class="check"><input id="show-teeth" type="checkbox"><i class="key outline"></i> Teeth</label>
+        <label class="check"><input id="show-numbers" type="checkbox" checked> Tooth numbers</label>
         <label class="check"><input id="invert" type="checkbox"> Invert</label>
         <label class="slide">Contrast <input id="contrast" type="range" min="0" max="100" value="50"></label>
       </section>
@@ -72,6 +73,6 @@
       </footer>
     </aside>
   </main>
-  <script type="module" src="./xray.js?v=20261231c"></script>
+  <script type="module" src="./xray.js?v=20270101a"></script>
 </body>
 </html>

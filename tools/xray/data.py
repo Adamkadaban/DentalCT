@@ -7,17 +7,25 @@ Expected layout under --data (licences and links in web/models/NOTICE.md):
   pearl/     periapicals, polygons: root canal fillings
   cluj/      panoramics, boxes: cavities, fillings, crowns, root canals, implants, root-tip lesions
   pai_*.parquet     panoramics, boxes: root-tip lesions
+  direct/    extracted teeth, each from five angles, outlines agreed by three dentists: early cavities
   ankara/    periapicals sorted into healthy and with a root-tip lesion, nothing outlined
   dentiro/   periapicals of single teeth, sorted into healthy, decayed, crowned and mid-treatment
   panoradent/       panoramics, boxes: cavities, root-tip lesions, root-canal-treated teeth
   mopg7/     panoramics from three clinics, tight boxes: cavities, crowns, root canal fillings
   hybrid/    panoramics from four countries, loose boxes: fillings, crowns, bridges, root canals, implants
+  mdopg/     children's panoramics, polygons: cavities, also very small ones
+  baskent/   panoramics, 640 px wide, tight boxes: fillings (gray ones too), crowns, root canal fillings,
+             implants, impacted wisdom teeth
+  sts/       panoramics, 640 px wide, outlines of all teeth
+  asuncion/  panoramics, polygons: every tooth with its number, for number.py
+  brar/, dentemr/, molar48/  panoramics from China and Iraq on which nothing was marked
   denpar_*.parquet  periapicals, tooth masks
   mmdental/  periapicals from three practices, boxes: cavities and root-tip lesions, some of them. For testing.
   acta/      bitewings. The final cavity test only: never train or tune on it.
+  dentex/    panoramics, polygons around numbered teeth: decayed, with a root-tip lesion, impacted. For testing.
 
 Every sample is a dict: image() -> gray uint8, factor (scale to the model's tooth size), panoramic,
-and what is labelled in it. Channels a set doesn't label are left out of the loss, not taken as empty.
+thorough (False where many findings were left out), and what is labelled in it. Channels a set doesn't label are left out of the loss, not taken as empty.
 """
 
 import collections
@@ -33,11 +41,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-CHANNELS = ("caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion")
-CARIES, TOOTH, FILLING, CROWN, ROOT, IMPLANT, LESION = range(7)
-RESTORATION = 7  # filling, crown or implant, when a set doesn't say which
+CHANNELS = ("caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion", "impacted", "stump")
+CARIES, TOOTH, FILLING, CROWN, ROOT, IMPLANT, LESION, IMPACTED, STUMP = range(9)
+RESTORATION = 9  # filling, crown or implant, when a set doesn't say which
+WHOLE = (IMPACTED, STUMP)  # teeth that never came through, and roots left behind: only on panoramics
+FDI = [q * 10 + n for q in (1, 2, 3, 4) for n in range(1, 9)]  # tooth numbers; number.py counts them from 1 in this order
 EXPERTS = range(1, 6)  # annotators E0-E4; 6 to 8 are the less experienced ones
-CLUJ = {4: CARIES, 2: FILLING, 1: CROWN, 3: ROOT, 0: IMPLANT, 7: LESION}  # see its legend.txt
+CLUJ = {4: CARIES, 2: FILLING, 1: CROWN, 3: ROOT, 0: IMPLANT, 7: LESION, 6: IMPACTED, 8: STUMP}  # see its legend.txt
 # lesions/classes.txt. The dataset's web page swaps the first two; the counts it gives fit this order.
 LESIONS = {0: CARIES, 1: LESION, 2: RESTORATION}
 # Pixels across a 40 mm film, and across a panoramic. Panoramics are read with smaller teeth, which is
@@ -86,7 +96,7 @@ def read(source, cache=None):
             partly.rename(cache)
         return np.load(cache, mmap_mode="r")
     raw = np.frombuffer(source, np.uint8) if isinstance(source, bytes) else np.fromfile(source, np.uint8)
-    return normalise(cv2.imdecode(raw, 0))
+    return normalise(cv2.imdecode(raw, cv2.IMREAD_GRAYSCALE | cv2.IMREAD_ANYDEPTH))
 
 
 def size_of(source):
@@ -97,7 +107,7 @@ def size_of(source):
 
 def sample(name, image, width, height, labelled, panoramic=False, **rest):
     factor = PANORAMIC_WIDTH / width if panoramic else WIDTH / max(width, height)
-    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], "guess": {}, "doubt": {}, **rest}
+    return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], "guess": {}, "doubt": {}, "seen": None, "thorough": True, **rest}
 
 
 def metal(image):
@@ -261,7 +271,7 @@ def dentiro(root, split):
             continue
         f, name = base / kind / row["filename"], "dentiro/" + row["filename"]
         healthy = kind == "Healthy"
-        film = sample(name, partial(read, str(f)), 512, 512, set(range(len(CHANNELS))) - {TOOTH} | {RESTORATION} if healthy else set(), healthy=healthy)
+        film = sample(name, partial(read, str(f)), 512, 512, set(range(len(CHANNELS))) - {TOOTH, *WHOLE} | {RESTORATION} if healthy else set(), healthy=healthy)
         film["factor"] = 1.5  # one tooth, about 22 mm, fills the picture
         if not healthy:
             layers = Path(root) / "layers" / (name.replace("/", "_") + ".png")
@@ -269,9 +279,38 @@ def dentiro(root, split):
         yield film
 
 
+def seen(root, name):
+    """An earlier model's view of a panoramic, from layers.py --panoramics, if there is one."""
+    f = Path(root) / "layers_pano" / (name.replace("/", "_") + ".png")
+    return str(f) if f.exists() else None
+
+
 def suspected(file, size):
     """Where an earlier model saw a cavity, from layers.py."""
     return cv2.resize(cv2.imread(file)[..., 0], size, interpolation=cv2.INTER_LINEAR)
+
+
+def direct(root):
+    """227 extracted teeth on black, so the tooth's own outline is exact too. 12-bit pictures of 25 um pixels."""
+    base = Path(root) / "direct"
+
+    def outlines(f, channel):
+        if channel == CARIES:
+            return (cv2.imread(str(base / "consensus" / f), cv2.IMREAD_UNCHANGED) > 0).astype(np.float32)
+        image = cv2.GaussianBlur(np.array(picture(f)), (0, 0), 2)
+        tooth = (image > 0.5 * cv2.threshold(image, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[0]).astype(np.uint8)
+        lines, _ = cv2.findContours(tooth, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        return cv2.drawContours(tooth, lines, -1, 1, -1).astype(np.float32)  # with the pulp
+
+    def picture(f):
+        return read(str(base / "image" / f), Path(root) / "cache" / ("direct_" + f[:-4] + ".npy"))
+
+    for f in sorted(os.listdir(base / "image")):
+        mask = cv2.imread(str(base / "consensus" / f), cv2.IMREAD_UNCHANGED)
+        spots = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))[3][1:]
+        film = sample("direct/" + f[:-4], partial(picture, f), mask.shape[1], mask.shape[0], {CARIES, TOOTH}, maps=Later({c: partial(outlines, f, c) for c in (CARIES, TOOTH)}), centres=[tuple(s) for s in spots])
+        film["factor"] = 0.875  # 40 pixels per millimetre against the model's 35
+        yield film
 
 
 def pearl(root, split):
@@ -295,7 +334,7 @@ def cluj(root, split="train"):
             if row and int(row[0]) in CLUJ:
                 cx, cy, bw, bh = row[1:5]
                 boxes.append((CLUJ[int(row[0])], ((cx - bw / 2) * w, (cy - bh / 2) * h, bw * w, bh * h)))
-        yield sample("cluj/" + f.name, partial(read, str(f), Path(root) / "cache" / ("cluj_" + split.replace("/", "_") + "_" + f.stem + ".npy")), w, h, set(CLUJ.values()), panoramic=True, boxes=boxes, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+        yield sample("cluj/" + f.name, partial(read, str(f), Path(root) / "cache" / ("cluj_" + split.replace("/", "_") + "_" + f.stem + ".npy")), w, h, set(CLUJ.values()), panoramic=True, thorough=False, seen=seen(root, "cluj/" + f.name), boxes=boxes, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
 def rows(path, columns):
@@ -322,12 +361,12 @@ def pai(root, split="train"):
         for row in rows(f, ["image_id", "image", "width", "height", "objects"]):
             boxes = [(LESION, tuple(map(float, b))) for b in row["objects"]["bbox"]]
             name = "pai_" + row["image_id"]
-            yield sample("pai/" + row["image_id"], partial(read, unpacked(root, name, row["image"]["bytes"]), Path(root) / "cache" / (name + ".npy")), int(row["width"]), int(row["height"]), {LESION}, panoramic=True, boxes=boxes, centres=[(x + w / 2, y + h / 2) for _, (x, y, w, h) in boxes])
+            yield sample("pai/" + row["image_id"], partial(read, unpacked(root, name, row["image"]["bytes"]), Path(root) / "cache" / (name + ".npy")), int(row["width"]), int(row["height"]), {LESION}, panoramic=True, thorough=False, seen=seen(root, "pai/" + row["image_id"]), boxes=boxes, centres=[(x + w / 2, y + h / 2) for _, (x, y, w, h) in boxes])
 
 
 def panoradent(root, split):
     base = Path(root) / "panoradent"
-    kinds = {2: CARIES, 6: LESION, 7: LESION}
+    kinds = {2: CARIES, 6: LESION, 7: LESION, 4: IMPACTED, 9: STUMP}
     for row in csv.DictReader((base / "splits/split_train_valid_test.csv").open()):
         if (row["split"] == "test") != (split == "test"):
             continue
@@ -341,12 +380,12 @@ def panoradent(root, split):
                 boxes.append((kinds[c], box))
             elif c == 3:
                 treated.append(box)  # the whole tooth, crown and all, so only "somewhere in here"
-        yield sample("panoradent/" + f.name, partial(read, str(f), Path(root) / "cache" / ("pd_" + f.stem + ".npy")), w, h, {CARIES, LESION, ROOT}, panoramic=True, boxes=boxes, unsure=[(ROOT, b) for b in treated], centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+        yield sample("panoradent/" + f.name, partial(read, str(f), Path(root) / "cache" / ("pd_" + f.stem + ".npy")), w, h, {CARIES, LESION, ROOT, *WHOLE}, panoramic=True, thorough=False, seen=seen(root, "panoradent/" + f.name), boxes=boxes, unsure=[(ROOT, b) for b in treated], centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
 def mopg7(root, split="train"):
     base = Path(root) / "mopg7"
-    kinds = {1: CROWN, 2: ROOT, 3: CARIES}
+    kinds = {1: CROWN, 2: ROOT, 3: CARIES, 4: STUMP}
     data = json.loads((base / f"annotations/instances_{split}.json").read_text())
     marks = collections.defaultdict(list)
     for a in data["annotations"]:
@@ -357,8 +396,9 @@ def mopg7(root, split="train"):
             continue
         name = Path(item["file_name"]).name
         boxes = [(kinds[c], b) for c, b in marks[item["id"]] if c in kinds]
-        broken = [(CARIES, b) for c, b in marks[item["id"]] if c == 4]  # broken-down teeth, usually by decay
-        yield sample("mopg7/" + name, partial(read, str(base / "images" / split / name), Path(root) / "cache" / ("mopg7_" + Path(name).stem + ".npy")), w, h, set(kinds.values()), panoramic=True, boxes=boxes, unsure=broken, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+        # Broken-down teeth, usually by decay. And wisdom teeth, of which only some are impacted.
+        broken = [(CARIES if c == 4 else IMPACTED, b) for c, b in marks[item["id"]] if c in (4, 5)]
+        yield sample("mopg7/" + name, partial(read, str(base / "images" / split / name), Path(root) / "cache" / ("mopg7_" + Path(name).stem + ".npy")), w, h, {*kinds.values(), IMPACTED}, panoramic=True, thorough=False, seen=seen(root, "mopg7/" + name), boxes=boxes, unsure=broken, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
 
 
 def hybrid(root):
@@ -380,7 +420,113 @@ def hybrid(root):
                 boxes.append((kinds[b.get("label")], (x0, y0, x1 - x0, y1 - y0)))
             elif b.get("label") == "dental post":  # metal in a root, which is none of the kinds
                 posts += [(c, (x0, y0, x1 - x0, y1 - y0)) for c in (FILLING, CROWN, ROOT, IMPLANT)]
-        yield sample("hybrid/" + name, partial(read, str(f), Path(root) / "cache" / ("hybrid_" + Path(name).stem + ".npy")), w, h, set(kinds.values()), panoramic=True, boxes=boxes, unsure=posts, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+        yield sample("hybrid/" + name, partial(read, str(f), Path(root) / "cache" / ("hybrid_" + Path(name).stem + ".npy")), w, h, set(kinds.values()), panoramic=True, thorough=False, seen=seen(root, "hybrid/" + name), boxes=boxes, unsure=posts, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+
+
+def baskent(root, split="train"):
+    """Shared at 640 x 640, so the pictures are stretched back to the usual shape of a panoramic first.
+    Every fourth patient is held out."""
+    base, kinds, size = Path(root) / "baskent", {0: CROWN, 1: FILLING, 2: IMPACTED, 3: IMPLANT, 4: ROOT}, (PANORAMIC_WIDTH // 2, PANORAMIC_WIDTH // 4)
+
+    def wide(source):
+        cache = Path(root) / "cache" / ("baskent_" + Path(source).name.split("_")[0] + ".npy")
+        if not cache.exists():
+            cache.parent.mkdir(exist_ok=True)
+            partly = cache.with_suffix(f".{os.getpid()}.npy")
+            np.save(partly, cv2.resize(read(source), size, interpolation=cv2.INTER_CUBIC))
+            partly.rename(cache)
+        return np.load(cache, mmap_mode="r")
+
+    for f in sorted(base.glob("*/images/*.jpg")):
+        if (int(f.name.split("-")[0]) % 4 == 0) != (split == "val"):
+            continue
+        boxes = []
+        for line in (f.parent.parent / "labels" / (f.stem + ".txt")).read_text().splitlines():
+            c, cx, cy, bw, bh = (float(v) for v in line.split()[:5])
+            if c in kinds:
+                boxes.append((kinds[c], ((cx - bw / 2) * size[0], (cy - bh / 2) * size[1], bw * size[0], bh * size[1])))
+        yield sample("baskent/" + f.name.split("_")[0], partial(wide, str(f)), *size, set(kinds.values()), panoramic=True, seen=seen(root, "baskent/" + f.name.split("_")[0]), boxes=boxes, centres=[(x + bw / 2, y + bh / 2) for _, (x, y, bw, bh) in boxes])
+
+
+def sts(root, split="train"):
+    """Every fifth film is held out. Shared at 640 x 320."""
+    size = (PANORAMIC_WIDTH // 2, PANORAMIC_WIDTH // 4)
+
+    def larger(source, teeth):
+        if teeth:
+            return (cv2.resize(cv2.imread(source, cv2.IMREAD_GRAYSCALE), size, interpolation=cv2.INTER_LINEAR) > 127).astype(np.float32)
+        return cv2.resize(read(source), size, interpolation=cv2.INTER_CUBIC)
+
+    for i, f in enumerate(sorted((Path(root) / "sts").glob("[AC]-PXI/Labeled/Image/*.png"))):
+        mask = str(f).replace("/Image/", "/Mask/")
+        if (i % 5 == 4) != (split == "val") or cv2.imread(mask, cv2.IMREAD_GRAYSCALE).mean() < 5:
+            continue  # a few weren't outlined
+        yield sample("sts/" + f.stem, partial(larger, str(f), False), *size, {TOOTH}, panoramic=True, maps=Later({TOOTH: partial(larger, mask, True)}))
+
+
+def universal(fdi):
+    """The number of a tooth as American dentists count, from 1 to 32."""
+    quarter, n = divmod(fdi, 10)
+    return {1: 9 - n, 2: 8 + n, 3: 25 - n, 4: 24 + n}[quarter]
+
+
+def asuncion(root, split="train"):
+    """(picture, number of every pixel), as arrays in the cache. Every sixth film is held out. The set counts
+    the teeth like American dentists do, from 1 to 32."""
+    base, cache = Path(root) / "asuncion/d2", Path(root) / "cache"
+    for i, f in enumerate(sorted((base / "ann").glob("*.json"), key=lambda f: int(f.name.split(".")[0]))):
+        if (i % 6 == 5) != (split == "val"):
+            continue
+        name = "asuncion_" + f.name.split(".")[0]
+        picture, numbers = cache / f"{name}.npy", cache / f"{name}_teeth.npy"
+        if not (picture.exists() and numbers.exists()):
+            cache.mkdir(exist_ok=True)
+            read(str(base / "img" / f.name[:-5]), picture)
+            marks = json.loads(f.read_text())
+            out = np.zeros((marks["size"]["height"], marks["size"]["width"]), np.uint8)
+            shapes = [(int(o["classTitle"]), np.array(o["points"]["exterior"], np.int32)) for o in marks["objects"] if len(o["points"]["exterior"]) > 2]
+            number = {universal(f): i for i, f in enumerate(FDI, 1)}
+            for n, p in sorted(shapes, key=lambda s: -cv2.contourArea(s[1])):
+                cv2.fillPoly(out, [p], number[n])
+            np.save(numbers, out)
+        yield str(picture), str(numbers)
+
+
+def unmarked(root):
+    """Panoramics without any marks. An earlier model's view of them (layers.py) stands in."""
+    for name, pattern in (("brar", "brar/level_*/*.jpg"), ("dentemr", "dentemr/*/panoramic_radiographs/*.png"), ("molar48", "molar48/Molar48-OPG/1-Raw data/A-whole mouth/*")):
+        for f in sorted(Path(root).glob(pattern)):
+            w, h = size_of(f)
+            yield sample(f"{name}/{f.stem}", partial(read, str(f), Path(root) / "cache" / f"{name}_{f.stem}.npy"), w, h, set(), panoramic=True, seen=seen(root, f"{name}/{f.stem}"), centres=None)
+
+
+def mdopg(root, split="train"):
+    """Every fifth film is held out. "z" marks the part of the film that was read."""
+    base = Path(root) / "mdopg/MD_OPG"
+    for i, f in enumerate(sorted((base / "OPG_Annotation").glob("*.json"))):
+        if (i % 5 == 4) != (split == "val"):
+            continue
+        data = json.loads(f.read_text())
+        name = f.name.replace("_Ann_.json", "_opg_.png")
+        shapes = [np.array(s["points"], np.float32) for s in data["shapes"] if s["label"] in ("p", "o") and len(s["points"]) > 2]
+        yield sample("mdopg/" + name, partial(read, str(base / "OPG_Image" / name), Path(root) / "cache" / ("mdopg_" + Path(name).stem + ".npy")), data["imageWidth"], data["imageHeight"], {CARIES}, panoramic=True, polygons=[(CARIES, p) for p in shapes], centres=[p.mean(0) for p in shapes])
+
+
+def dentex(root):
+    """The validation and test films. teeth: [(FDI number, polygon)] of everything labelled, healthy teeth too."""
+    base, kinds = Path(root) / "dentex", {"1": CARIES, "2": CARIES, "3": CARIES, "7": LESION, "6": IMPACTED}  # in Turkish: decay, curettage, root canal, lesion, buried
+    films = []
+    data = json.loads((base / "validation_triple.json").read_text())
+    marks = collections.defaultdict(list)
+    for a in data["annotations"]:
+        marks[a["image_id"]].append(((IMPACTED, CARIES, LESION, CARIES)[a["category_id_3"]], (a["category_id_1"] + 1) * 10 + a["category_id_2"] + 1, np.array(a["segmentation"][0], np.float32).reshape(-1, 2)))
+    films += [(base / "validation_data/quadrant_enumeration_disease/xrays" / i["file_name"], (i["width"], i["height"]), marks[i["id"]]) for i in data["images"]]
+    for f in sorted((base / "test/disease/label").glob("*.json")):
+        data = json.loads(f.read_text())
+        labels = [(s["label"].split("-"), np.array(s["points"], np.float32)) for s in data["shapes"]]
+        films.append((base / "test/disease/input" / (f.stem + ".png"), (data["imageWidth"], data["imageHeight"]), [(kinds.get(k[0]), int(k[-1]), p) for k, p in labels if k[-1].isdigit() and len(p) > 2]))
+    for f, size, teeth in films:
+        yield sample("dentex/" + f.stem, partial(read, str(f)), *size, {CARIES, LESION, IMPACTED}, panoramic=True, polygons=[(k, p) for k, _, p in teeth if k is not None], teeth=[(n, p) for _, n, p in teeth])
 
 
 def tooth_map(source):
@@ -479,7 +625,7 @@ def small_films(root, side):
 def panoramics(root, side):
     """The same for panoramics."""
     if side == "train":
-        yield from (("cluj", cluj(root)), ("panoradent", panoradent(root, "train")), ("pai", pai(root)), ("mopg7", mopg7(root)), ("hybrid", hybrid(root)))
+        yield from (("cluj", cluj(root)), ("panoradent", panoradent(root, "train")), ("pai", pai(root)), ("mopg7", mopg7(root)), ("hybrid", hybrid(root)), ("mdopg", mdopg(root)), ("baskent", baskent(root)), ("sts", sts(root)), ("unmarked", unmarked(root)))
         return
     for split in ("valid", "test", "test_alte_cabinete/Ext-validation"):
         yield "cluj", cluj(root, split)

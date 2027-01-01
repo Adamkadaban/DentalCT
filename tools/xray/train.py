@@ -30,12 +30,23 @@ N = len(D.CHANNELS)
 cv2.setNumThreads(0)
 
 
+def grown(state, classes=N):
+    """A checkpoint from before there were this many kinds: the new ones start out silent."""
+    weight, bias = state["segmentation_head.0.weight"], state["segmentation_head.0.bias"]
+    more = classes - len(bias)
+    if more <= 0:
+        return state
+    return {**state, "segmentation_head.0.weight": torch.cat([weight, weight.new_zeros(more, *weight.shape[1:])]), "segmentation_head.0.bias": torch.cat([bias, bias.new_full((more,), -6.0)])}
+
+
 def build(encoder=ENCODER, pretrained=True, classes=N):
     return smp.Unet(encoder, encoder_weights="imagenet" if pretrained else None, in_channels=3, classes=classes, decoder_channels=(256, 128, 64, 32, 16))
 
 
-def box_evidence(channel, box, image, warped, corners):
+def box_evidence(channel, box, image, warped, corners, tooth=None):
     """What a box says about each pixel of the crop: (surely inside, unknown) masks.
+    tooth: where an earlier model saw teeth, if there is a map of that. An impacted tooth or a leftover
+    root is what is tooth inside its box.
 
     A filling's box also holds tooth and air. Three-level Otsu sorts its pixels: the brightest are the
     filling, the darkest aren't, the rest are left out. A lesion fills the middle of its box.
@@ -43,11 +54,13 @@ def box_evidence(channel, box, image, warped, corners):
     inside = np.zeros(warped.shape, np.uint8)
     cv2.fillConvexPoly(inside, np.round(corners).astype(np.int32), 1)
     inside = inside > 0
-    if channel in (D.CARIES, D.LESION):
+    if channel in D.WHOLE and tooth is not None and (tooth & inside).sum() > 0.15 * inside.sum():
+        return tooth & inside, inside & ~tooth
+    if channel in (D.CARIES, D.LESION, *D.WHOLE):
         core, middle = np.zeros(warped.shape, np.uint8), corners.mean(0)
         a, b = np.linalg.norm(corners[1] - corners[0]), np.linalg.norm(corners[2] - corners[1])
         angle = np.degrees(np.arctan2(*(corners[1] - corners[0])[::-1]))
-        share = 1.0 if channel == D.CARIES else 0.85
+        share = {D.CARIES: 1.0, D.LESION: 0.85}.get(channel, 0.7)
         cv2.ellipse(core, (tuple(map(float, middle)), (float(a * share), float(b * share)), float(angle)), 1, -1)
         if channel == D.CARIES:  # decay is dark: about 3% of the panoramic boxes sit on metal by mistake
             metal = inside & (warped > 235)
@@ -134,10 +147,11 @@ def lift(target, known, most):
         known[label == i] *= np.clip(60 / np.sqrt(stats[i, 4]), 1, most)  # 60 pixels are 1.7 mm
 
 
-def crop(sample, rng, focus=0.65, drawn=None, small=1.0, clear=0):
+def crop(sample, rng, focus=0.65, drawn=None, small=1.0, clear=0, weak=1.0):
     """Random affine crop: image, targets and known-pixel masks for the N channels + restoration.
     drawn: (share of the small films to put cavities in, folder with their layers, the cavities).
-    clear: above this score, an earlier model's cavities count as real on films without cavity labels."""
+    clear: above this score, an earlier model's cavities count as real on films without cavity labels.
+    weak: how much it counts as healthy when nothing was marked on a set that leaves out many findings."""
     image = sample["image"]()
     if not sample["panoramic"]:
         if drawn and rng.random() < drawn[0]:
@@ -181,6 +195,9 @@ def crop(sample, rng, focus=0.65, drawn=None, small=1.0, clear=0):
     target, known = np.zeros((N + 1, SIZE, SIZE), np.float32), np.zeros((N + 1, SIZE, SIZE), np.float32)
     for c in sample["labelled"]:
         known[c] = 1
+    if not sample["thorough"]:
+        for c in sample["labelled"] - set(D.WHOLE):
+            known[c] = weak
     # Metal and root fillings are never darker than the middle of a film, labelled or not.
     dark = warped < np.median(image[:: max(1, height // 200), :: max(1, width // 200)])
     for c in D.WORK:
@@ -234,12 +251,17 @@ def crop(sample, rng, focus=0.65, drawn=None, small=1.0, clear=0):
         spot = np.zeros((SIZE, SIZE), np.uint8)
         cv2.fillConvexPoly(spot, np.round(move([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])).astype(np.int32), 1)
         known[c][spot > 0] = 0
+    tooth = None
+    if sample["seen"] and any(c in D.WHOLE for c, _ in sample["boxes"]):
+        layer = cv2.imread(sample["seen"])[..., 2]
+        scale = layer.shape[1] / width
+        tooth = cv2.warpAffine(layer, (np.vstack([M, [0, 0, 1]]) @ np.diag([1 / scale, 1 / scale, 1.0]))[:2], (SIZE, SIZE), flags=cv2.INTER_LINEAR) > 140
     for c, box in sample["boxes"]:
         x, y, w, h = box
         corners = move([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
         if corners.max(0).min() < 0 or corners.min(0).max() > SIZE:
             continue
-        sure, unknown = box_evidence(c, box, image, warped, corners)
+        sure, unknown = box_evidence(c, box, image, warped, corners, tooth)
         known[c][unknown & (target[c] == 0)] = 0
         target[c][sure] = 1
         known[c][sure] = 1
@@ -322,6 +344,33 @@ def loss_of(logits, target, known, count=None):
     return ((focal + dice) * labelled).sum() / (labelled.sum() if count is None else count).clamp(min=1)
 
 
+@torch.no_grad()
+def taught(teachers, x, blind=()):
+    """What several finished models together make of these crops, and for which kinds they know.
+    teachers: [(model, size, kinds)], because each reads the teeth at the size it does best. blind: kinds
+    they are no good at."""
+    chance = 0
+    for model, size, _ in teachers:
+        view = x if size == 1 else F.interpolate(x, scale_factor=size, mode="bilinear")
+        with torch.autocast("cuda", torch.bfloat16):
+            view = model(view).float().sigmoid()
+        chance = chance + (view if size == 1 else F.interpolate(view, x.shape[-2:], mode="bilinear", antialias=True))
+    chance = chance / len(teachers)
+    some = 1 - (1 - chance[:, [D.FILLING, D.CROWN, D.IMPLANT]]).prod(1, keepdim=True)
+    knows = torch.arange(N + 1, device=x.device) < min(kinds for *_, kinds in teachers)
+    knows[N] = True
+    knows[list(blind)] = False
+    return torch.cat([chance, some], 1), knows[None, :, None, None]
+
+
+def filled(target, known, view, knows, share):
+    """Labels where somebody looked, and the teachers' view everywhere else: (targets, how much they count).
+    share: how much their view counts where there is a label."""
+    labelled = known == 1
+    mixed = torch.where(labelled & knows, (1 - share) * target + share * view, target)
+    return torch.where(labelled | ~knows, mixed, view), torch.where(knows, 1.0, known)
+
+
 def allowed(duty):
     """The share of the time the GPU may be busy: a number, or a file that holds one and may change."""
     try:
@@ -379,6 +428,7 @@ def main():
     parser.add_argument("--fold", type=int, default=-1, help="hold out this fifth of the bitewings; -1 trains on all")
     parser.add_argument("--hold", type=int, nargs="*", default=[], help="hold out these fifths together, for experiments")
     parser.add_argument("--drop", nargs="*", default=[], help="leave these sets out, to test on a clinic the model has never seen")
+    parser.add_argument("--share", nargs="*", default=[], help="how often a set comes up, where the stage's own plan should change: mdopg=0.06")
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--batch", type=int, default=12)
     parser.add_argument("--micro", type=int, default=4, help="crops per pass; less needs less graphics memory")
@@ -388,6 +438,9 @@ def main():
     parser.add_argument("--layers", default="layers", help="folder with the maps from layers.py, inside --data")
     parser.add_argument("--clear", type=float, default=0.0, help="learn from that model's cavities above this score, on films without cavity labels")
     parser.add_argument("--small", type=float, default=1.0, help="how much more the smallest cavities may count")
+    parser.add_argument("--teachers", nargs="*", default=[], help="finished models that fill in what nobody labelled, as checkpoint=encoder or checkpoint=encoder@size, if they should read the teeth larger")
+    parser.add_argument("--teach", type=float, default=0.3, help="how much their view counts where there is a label")
+    parser.add_argument("--weak", type=float, default=1.0, help="how much it counts as healthy when nothing was marked on a set that leaves out many findings; below 1, teachers fill it in")
     parser.add_argument("--still", action="store_true", help="keep the normalisation of --init, for teaching a finished model: with a few crops per pass, theirs would change much of what it sees")
     parser.add_argument("--duty", default="1", help="share of the time the GPU may be busy, or a file that holds it and may change")
     parser.add_argument("--workers", type=int, default=7)
@@ -402,6 +455,7 @@ def main():
         "lesions": list(D.lesions(args.data, "train")),
         "sound": [s for s in D.dentiro(args.data, "train") if s["healthy"]],
         "decayed": [s for s in D.dentiro(args.data, "train") if not s["healthy"] and s["guess"]],
+        "direct": list(D.direct(args.data)),
         "pearl": list(D.pearl(args.data, "train")),
         "denpar": list(D.denpar(args.data, "train")),
         "cluj": list(D.cluj(args.data)),
@@ -409,18 +463,23 @@ def main():
         "panoradent": list(D.panoradent(args.data, "train")),
         "mopg7": list(D.mopg7(args.data)),
         "hybrid": list(D.hybrid(args.data)),
+        "mdopg": list(D.mdopg(args.data)),
+        "baskent": list(D.baskent(args.data)),
+        "sts": list(D.sts(args.data)),
+        "unmarked": list(D.unmarked(args.data)),
         "healthy": [s for s in D.ankara(args.data, "train") if s["healthy"]],
         "ankara": [s for s in D.ankara(args.data, "train") if not s["healthy"] and s.get("centres")],
     }
     films = {k: [s for s in v if s["name"] not in D.shared(args.data)] for k, v in films.items()}
     share = {"pre": {"lesions": 0.2, "pearl": 0.1, "denpar": 0.15, "cluj": 0.32, "pai": 0.1, "panoradent": 0.13}, "fine": {"tichy": 0.25, "lesions": 0.22, "pearl": 0.06, "denpar": 0.1, "healthy": 0.16, "ankara": 0.08, "cluj": 0.08, "pai": 0.02, "panoradent": 0.03}, "once": {"tichy": 0.17, "dutch": 0.24, "lesions": 0.16, "sound": 0.06, "decayed": 0.03, "pearl": 0.05, "denpar": 0.07, "healthy": 0.08, "ankara": 0.05, "cluj": 0.05, "mopg7": 0.02, "pai": 0.01, "panoradent": 0.01}, "pano": {"cluj": 0.26, "mopg7": 0.24, "hybrid": 0.12, "pai": 0.1, "panoradent": 0.1, "denpar": 0.09, "lesions": 0.09}}[args.stage]
-    share = {k: v for k, v in share.items() if k not in args.drop}
+    share |= {k: float(v) for k, v in (one.split("=") for one in args.share)}
+    share = {k: v for k, v in share.items() if v and k not in args.drop}
     print({k: len(films[k]) for k in share}, flush=True)
     groups = [(s, films[k]) for k, s in share.items()]
     drawn = (args.decay, Path(args.data) / args.layers, decay.load(args.data, {s["name"] for _, group in groups for s in group})) if args.decay else None
     model = build(args.encoder).cuda().to(memory_format=torch.channels_last)
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location="cuda"))
+        model.load_state_dict(grown(torch.load(args.init, map_location="cuda")))
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998), use_buffers=True)
     decoder = [p for n, p in model.named_parameters() if not n.startswith("encoder")]
     optimiser = torch.optim.AdamW([{"params": model.encoder.parameters()}, {"params": decoder}], lr=args.lr, weight_decay=0.02)
@@ -435,7 +494,13 @@ def main():
             part.load_state_dict(state.pop(name))
         torch.manual_seed(args.seed + start)
         print("going on from step", start, flush=True)
-    loader = torch.utils.data.DataLoader(Crops(groups, (args.steps - start) * args.batch, drawn=drawn, small=args.small, clear=args.clear), args.batch, num_workers=args.workers, pin_memory=True)
+    loader = torch.utils.data.DataLoader(Crops(groups, (args.steps - start) * args.batch, drawn=drawn, small=args.small, clear=args.clear, weak=args.weak), args.batch, num_workers=args.workers, pin_memory=True)
+    teachers = []
+    for path, encoder in (one.rsplit("=", 1) for one in args.teachers):
+        encoder, size = (encoder + "@1").split("@")[:2]
+        state = torch.load(path, map_location="cuda")
+        teachers.append((build(encoder, pretrained=False).cuda().to(memory_format=torch.channels_last).eval(), float(size), len(state["segmentation_head.0.bias"])))
+        teachers[-1][0].load_state_dict(grown(state))
     running = None
     model.train()
     if args.still:
@@ -444,8 +509,8 @@ def main():
                 m.eval()
 
     def move(device):
-        model.to(device)
-        average.to(device)
+        for m in (model, average, *(m for m, *_ in teachers)):
+            m.to(device)
         for state in optimiser.state.values():
             state.update({k: v.to(device) for k, v in state.items() if k != "step" and torch.is_tensor(v)})
 
@@ -456,9 +521,13 @@ def main():
         for i in range(0, len(x), args.micro):
             began = time.monotonic()
             part = [v[i : i + args.micro].cuda(non_blocking=True).float() / k for v, k in ((x, 1), (y, 255), (known, 64))]
+            crops = restyle(part[0], args.restyle).expand(-1, 3, -1, -1).contiguous(memory_format=torch.channels_last)
             with torch.autocast("cuda", torch.bfloat16):
-                logits = model(restyle(part[0], args.restyle).expand(-1, 3, -1, -1).contiguous(memory_format=torch.channels_last))
-            loss = loss_of(logits.float(), *part[1:], count)
+                logits = model(crops).float()
+            if teachers:
+                loss = loss_of(logits, *filled(*part[1:], *taught(teachers, crops, {D.TOOTH} if args.stage == "pano" else ()), args.teach), torch.tensor(len(x) * (N + 1)))
+            else:
+                loss = loss_of(logits, *part[1:], count)
             loss.backward()
             total += loss.item()
             rest(began, args.duty)

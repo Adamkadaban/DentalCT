@@ -1,5 +1,5 @@
 :root{--caries:#ff9d45}
-#showcase{width:100%}#showcase .stage{aspect-ratio:16/9}#showcase .stage img{border-radius:10px;mix-blend-mode:normal}#showcase[data-show=panoramic] [data-for=panoramic],#showcase[data-show=bitewing] [data-for=bitewing]{opacity:1}
+#showcase{width:100%}#showcase .stage{aspect-ratio:16/9}#showcase .stage img{border-radius:10px;mix-blend-mode:normal}#showcase[data-show=panoramic] [data-for=panoramic],#showcase[data-show=periapical] [data-for=periapical],#showcase[data-show=bitewing] [data-for=bitewing]{opacity:1}
 #workspace{grid-template-columns:minmax(0,1fr) 330px}#viewer{position:static;min-width:0;min-height:0;display:flex;flex-direction:column}#viewer .pane{flex:1}#image{cursor:grab}#image:active{cursor:grabbing}
 #panel .slide{grid-template-columns:76px 1fr;margin-top:6px}#summary-note{margin-top:4px}#hide{background:rgba(24,28,34,.82)}#hide[aria-pressed=true]{background:#3a4350}#films{display:flex;gap:6px;padding:8px 10px;background:var(--panel);overflow-x:auto;flex-shrink:0}#films button{position:relative;padding:0;height:76px;min-width:60px;background:#000;border-radius:5px;overflow:hidden;opacity:.65}#films button:hover{opacity:1}#films button[aria-current=true]{opacity:1;box-shadow:0 0 0 2px var(--accent)}#films canvas{display:block;height:76px;width:auto}
 #films button.failed b{background:var(--warn)}#films b{position:absolute;right:4px;top:4px;min-width:18px;padding:0 5px;border-radius:9px;background:var(--caries);color:#201000;font-size:11px;line-height:18px}
@@ -7,10 +7,11 @@
 #working{display:grid;gap:10px;justify-items:start}#hidden-marks{color:var(--text)}#working p,#summary-note{color:var(--muted)}#working-bar{width:100%;height:4px}
 #findings{list-style:none;margin:14px 0;padding:0;display:grid;gap:2px}#findings:empty{display:none}
 #findings button{display:grid;grid-template-columns:60px 1fr;gap:12px;align-items:center;width:100%;padding:6px;text-align:left;background:none}#findings button:hover,#findings button.hover{background:var(--raised)}#findings button[aria-pressed=true]{background:#24405c}#findings canvas{width:60px;height:60px;border-radius:5px;background:#000}
-#findings b{display:block;font-weight:600}#findings span{color:var(--muted);font-size:12px}
-.key.caries{border-color:var(--caries)}.key.lesion{border-color:#ff6f91}.key.filling{border-color:#6fb5ff}.key.crown{border-color:#b9a0ff}.key.root_filling{border-color:#7fd9a4}.key.implant{border-color:#5fd0d8}
+#findings b{display:block;font-weight:600}#findings span{color:var(--muted);font-size:12px}#findings .kinds{display:block}#findings .kinds span{display:block}.dot{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--muted)}
+.dot.caries{background:var(--caries)}.dot.lesion{background:#ff6f91}.dot.impacted{background:#f0d34f}.dot.stump{background:#f08fe0}
+.key.caries{border-color:var(--caries)}.key.lesion{border-color:#ff6f91}.key.filling{border-color:#6fb5ff}.key.crown{border-color:#b9a0ff}.key.root_filling{border-color:#7fd9a4}.key.implant{border-color:#5fd0d8}.key.impacted{border-color:#f0d34f}.key.stump{border-color:#f08fe0}
 #layers .count{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}#layers .none{color:var(--muted)}#layers .none .count{color:inherit}#layers .ends+h3{margin-top:18px}
 .ends{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);padding-left:86px}.note{font-size:12px;color:var(--muted);margin:0 0 4px 48px}
 #panel footer summary{cursor:pointer}#quality p{margin-top:8px}
-@media(max-width:760px){#workspace{display:block}#viewer{position:sticky;top:48px;z-index:4}#viewer .pane{flex:none;height:min(78vw,42dvh)}.topbar .brand{display:block}#films button{height:60px}#films canvas{height:60px}}
+@media(max-width:760px){#workspace{display:block}#viewer{display:contents}#viewer .pane{position:sticky;top:48px;z-index:4;height:min(78vw,42dvh)}.topbar .brand{display:block}#films button{height:60px}#films canvas{height:60px}}
 #panel .segmented{display:flex;margin-bottom:8px;background:var(--bg)}#panel .segmented button{flex:auto;white-space:nowrap;padding:0 8px}

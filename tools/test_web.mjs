@@ -9,6 +9,7 @@ import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
 import { decodeTiff, normalise, readingPlan, halfFloats, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
 import { shapeOf, contours, area } from "../web/xray/shape.mjs";
+import { VIEW, findTeeth, numbersAt } from "../web/xray/numbers.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
 
@@ -294,13 +295,28 @@ test("root-tip marks need a tooth and never sit on the film's frame", () => {
   const marks = regions(map, w, h, 15, 25); assert.equal(marks.length, 3); const kept = atRoots(marks, map, tooth, image, w, h, 1); assert.deepEqual(kept.map((m) => m.box), [[85, 200, 115, 230]]);
 });
 
+test("findings on a panoramic get the number of their tooth, or of the gap they are in", () => {
+  // Two rows of 16 places, 40 wide. Missing: the lower left first molar (#19) and all upper molars.
+  const best = new Uint8Array(VIEW.width * VIEW.height), left = (k) => 64 + k * 40, fdi = (k, top) => (k < 8 ? (top ? 1 : 4) : top ? 2 : 3) * 10 + (k < 8 ? 8 - k : k - 7);
+  for (const top of [true, false]) for (let k = 0; k < 16; k++) { const f = fdi(k, top); if (f === 36 || (top && f % 10 > 5)) continue; for (let v = top ? 80 : 210; v < (top ? 170 : 300); v++) for (let u = left(k) + 4; u < left(k) + 36; u++) best[v * VIEW.width + u] = (Math.floor(f / 10) - 1) * 8 + f % 10; }
+  best[9] = 1; // a stray speck of #8
+  const seen = findTeeth(best), box = (x0, y0, x1, y1) => { const out = []; for (let v = y0; v < y1; v += 3) for (let u = x0; u < x1; u += 3) out.push([u, v]); return out; };
+  assert.equal(seen.teeth.size, 25); assert.equal(seen.map[9], 0);
+  assert.deepEqual(numbersAt(box(left(2) + 8, 220, left(2) + 20, 230), seen), [30]);
+  assert.deepEqual(numbersAt(box(left(13) + 8, 220, left(13) + 30, 280), seen), [19], "an implant in the gap");
+  assert.deepEqual(numbersAt(box(left(2) + 6, 100, left(2) + 20, 160), seen), [3], "an implant behind the last tooth");
+  assert.deepEqual(numbersAt(box(left(4) + 8, 301, left(4) + 30, 312), seen, { beside: true }), [28], "a dark area below a root");
+  assert.deepEqual(numbersAt(box(left(3) + 6, 150, left(5) - 6, 168), seen, { several: true }), [4, 5], "a bridge");
+  assert.deepEqual(numbersAt([[10, 10]], { map: seen.map, teeth: new Map() }), []);
+});
+
 test("16-bit weights are read right", () => {
   assert.deepEqual([...halfFloats(Uint16Array.of(0x3c00, 0xc000, 0x3555, 0x7bff, 0x0001, 0).buffer)], [1, -2, 1365 / 4096, 65504, 2 ** -24, 0].map(Math.fround));
 });
 
 test("X-rays are brought to the scale and contrast the model learned", () => {
   assert.equal(readingPlan(846, 662).factor, 1400 / 846); 
-  const wide = readingPlan(2944, 1488, true); assert.ok(wide.factor === 3480 / 2944 && wide.area[0] > 300 && wide.area[3] < 1300);
+  const wide = readingPlan(2944, 1488, true); assert.ok(wide.factor === 3480 / 2944 && wide.area[0] > 300 && wide.area[3] < 1350);
   // A close-up shows larger teeth, so it is enlarged less. A guess close to a whole film counts as one.
   assert.equal(readingPlan(512, 400, false, 0.5).factor, 700 / 512); assert.equal(readingPlan(846, 662, false, 1.1).factor, 1400 / 846); assert.equal(readingPlan(500, 500, false, 0.01).factor, 280 / 500);
   // Part of a panoramic has no band to look for.

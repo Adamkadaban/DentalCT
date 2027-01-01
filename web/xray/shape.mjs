@@ -8,6 +8,8 @@
 const STYLE = {
   caries: { blur: 3, curve: 6, edge: 0, level: 0.5, open: 3 },
   lesion: { blur: 7, curve: 18, edge: 0, level: 0.5, open: 16 },
+  impacted: { blur: 3, curve: 9, edge: 0.4, level: 0.5, close: 6, open: 8 },
+  stump: { blur: 2, curve: 6, edge: 0.4, level: 0.5, close: 4, open: 4 },
   filling: { blur: 1.5, curve: 4, edge: 0.75, level: 0.6, close: 5, open: 6 },
   crown: { blur: 1.5, curve: 5, edge: 0.75, level: 0.6, close: 5, open: 7 },
   root_filling: { blur: 1.5, curve: 5, edge: 0.6, level: 0.55, close: 3, open: 1.5 },

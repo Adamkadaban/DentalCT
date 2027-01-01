@@ -38,8 +38,8 @@ def main():
     parser.add_argument("--tile", type=int, default=640)
     parser.add_argument("--encoder", default=ENCODER)
     args = parser.parse_args()
-    net = build(args.encoder, pretrained=False)
     parts = [torch.load(p, map_location="cpu") for p in args.model]
+    net = build(args.encoder, pretrained=False, classes=len(parts[0]["segmentation_head.0.bias"]))
     net.load_state_dict({k: sum(p[k].float() for p in parts).div(len(parts)).to(v.dtype) if v.is_floating_point() else v for k, v in parts[0].items()})
     reader, tile = Reader(net).eval(), torch.randn(1, 1, args.tile, args.tile)
     torch.onnx.export(reader, tile, str(args.out), input_names=["image"], output_names=["maps"], opset_version=17, dynamo=False)

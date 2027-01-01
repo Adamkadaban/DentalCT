@@ -19,8 +19,9 @@ The teeth were tested, not trained, on ten scans of *STS-Tooth*, Wang et al., do
 
 ## X-ray models
 
-**`../xray/small.onnx`** (bitewings and periapicals), **`../xray/panoramic.onnx`** and **`../xray/kind.bin`** (which kind of
-X-ray a picture is, and how large the teeth are in it) were trained for this project with `tools/xray/`. They are licensed
+**`../xray/small.onnx`** (bitewings and periapicals), **`../xray/panoramic.onnx`**, **`../xray/numbers.onnx`** (which tooth is
+which on a panoramic) and **`../xray/kind.bin`** (which kind of X-ray a picture is, and how large the teeth are in it) were
+trained for this project with `tools/xray/`. They are licensed
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): share and adapt them with credit, but not commercially.
 They learned from:
 
@@ -29,25 +30,37 @@ They learned from:
   al., doi:10.17632/znby8r7bvc. CC BY 4.0. Cavities, restorations and root tips.
 - *RCT-PEARL*, Rasnayake et al., doi:10.5281/zenodo.24033967. CC BY 4.0. Root canal fillings.
 - *Lesion_Dataset: Periapical Radiographs for Lesion Classification*, Can, doi:10.5281/zenodo.18824283. CC BY 4.0. Healthy
-  root tips and lesions. Not used for `panoramic.onnx`.
+  root tips and lesions.
 - *Dataset for Automating Dental Condition Detection on Panoramic Radiographs*, Mureșanu, Hedeșiu and Iacob,
   doi:10.5281/zenodo.15487430. CC BY 4.0. Everything, on panoramics.
 - *Panoramic radiographs with periapical lesions*, Do, doi:10.17632/kx52tk2ddj. CC BY 4.0. Root tips, on panoramics.
-- *PanoraDent*, Kohinoor et al., doi:10.17632/2w8ppb94s4. CC BY 4.0. Cavities and root tips, on panoramics.
+- *PanoraDent*, Kohinoor et al., doi:10.17632/2w8ppb94s4. CC BY 4.0. Cavities, root tips, impacted teeth and leftover
+  roots, on panoramics.
 - *Multi-clinic dental panoramic radiograph dataset with expert labels for six conditions*, Feroz et al.,
-  doi:10.17632/24wytrvtcz.1. CC0. Cavities, crowns and root canal fillings, on panoramics. Not used for `small.onnx`.
+  doi:10.17632/24wytrvtcz.1. CC0. Cavities, crowns, root canal fillings and leftover roots, on panoramics. Not used for
+  `small.onnx`.
 - The labels of *OralHybridNet*, Khurshid et al., doi:10.17632/t6v3thrkrc.2, CC BY 4.0, for fillings, crowns, bridges, root
   canal fillings and implants on the panoramics of four older sets. Not used for `small.onnx`. The sets are:
   - *Panoramic radiography database*, López et al., doi:10.5281/zenodo.4457648. CC BY 4.0.
   - *Panoramic Dental X-rays With Segmented Mandibles*, Abdi, doi:10.17632/hxt48yk462.2. CC BY-NC 3.0.
   - *Panoramic Dental Xray Dataset*, Brahmi et al., doi:10.17632/73n3kz2k4k.3. CC BY 4.0.
   - *Children's Dental Panoramic Radiographs Dataset*, Zhang et al., doi:10.6084/m9.figshare.21621705. CC0.
+- *Annotated Dental Panoramic Radiograph Dataset*, Erdemir Aytekin et al., doi:10.6084/m9.figshare.32846093. CC BY 4.0.
+  Fillings, crowns, root canal fillings, implants and impacted teeth, on panoramics.
+- *MD-OPG*, Zanjan University of Medical Sciences and Institute for Advanced Studies in Basic Sciences,
+  doi:10.5281/zenodo.17786082. CC BY 4.0. Cavities, on children's panoramics.
+- *STS-Tooth*, Wang et al., doi:10.5281/zenodo.10597292. CC BY 4.0. Tooth outlines, on panoramics.
+- *Teeth Segmentation Dataset*, Humans in the Loop, https://humansintheloop.org/resources/datasets/teeth-segmentation-dataset/.
+  CC0. The outline and number of every tooth on the panoramics of López et al. above. For `numbers.onnx`.
+- Panoramics without any marks, which an earlier model marked: *BRAR-anchored multimodal dataset*, Xia et al.,
+  doi:10.6084/m9.figshare.30155974, *dental_clinical_dataset*, Zhang et al., doi:10.6084/m9.figshare.32219928, and
+  *Molar48-OPG*, Abduljabber and Shakir, doi:10.5281/zenodo.25117425. All CC BY 4.0.
 - *DentIRO: Single-Tooth Intraoral Radiograph Dataset*, Shoib et al., doi:10.6084/m9.figshare.32086377. CC BY 4.0. Pictures
   of single teeth, collected at Dhaka Dental Care, Dhaka, and Ma Dental Care, Cumilla, Bangladesh. Only used for `kind.bin`.
 - *DenPAR: Annotated Intra-Oral Periapical Radiographs*, Rasnayaka et al., doi:10.5281/zenodo.16645076. CC BY 4.0.
   Tooth outlines.
 
-They start from EfficientNetV2-S ImageNet weights in [timm](https://github.com/huggingface/pytorch-image-models)
+They start from EfficientNetV2 ImageNet weights in [timm](https://github.com/huggingface/pytorch-image-models)
 (Apache-2.0) and use [segmentation_models.pytorch](https://github.com/qubvel-org/segmentation_models.pytorch) (MIT).
 
 These sets were only used for testing, never for training:
@@ -58,8 +71,11 @@ These sets were only used for testing, never for training:
 - *A Multimodal Dental Dataset for Predictive and Assistive Dentistry AI Models*, Tahra et al.,
   https://www.kaggle.com/datasets/suhrathtahra/dental-dataset. CC BY 4.0. Cavities and root tips on periapicals.
 
-The example bitewing comes from *ACTA-Bw25-RefStd*, and the example panoramic from the test part of Mureșanu et al. above. Outlines
-were added.
+- *DENTEX*, Hamamci et al., https://huggingface.co/datasets/ibrahimhamamci/DENTEX. CC BY-NC-SA 4.0. Tooth numbers, impacted
+  teeth, cavities and root tips on panoramics.
+
+The example bitewing comes from *ACTA-Bw25-RefStd*, the periapical from *DenPAR*, and the panoramic from the test part of
+Mureșanu et al. above. Outlines were added.
 
 ## Example scan
 

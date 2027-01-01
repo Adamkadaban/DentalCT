@@ -88,7 +88,7 @@ export function normalise(gray) {
 // whole panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
 export function readingPlan(width, height, panoramic, size = 1) {
   const long = Math.max(width, height), films = Math.abs(Math.log2(size)) < SURE ? 1 : Math.min(2.5, Math.max(0.2, size));
-  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.12, 0.3, 0.88, 0.82].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
+  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.152, 0.22, 0.848, 0.88].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
   return { panoramic, factor: (panoramic ? 3480 : 1400) * films / long, area: [0, 0, width, height] };
 }
 const SURE = 0.2; // smaller differences than this (15%) are within the guess's own error, so the usual size stays

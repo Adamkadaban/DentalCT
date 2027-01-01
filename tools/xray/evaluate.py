@@ -4,7 +4,8 @@ cv     cavities on held-out folds of the training bitewings; use this for tuning
 teeth  tooth outlines on DenPAR's test split
 kinds  every other finding, on films the model hasn't seen; --split val is for tuning
 page   what the page itself draws on films it hasn't seen: every published number comes from here. Run it
-       on finished models only, because acta, ankara, pearl, dentiro, cluj and mopg7 are the final tests:
+       on finished models only, because acta, ankara, pearl, dentiro, cluj, mopg7 and dentex are the final
+       tests:
          python tools/xray/evaluate.py files --data <folder> --page <marks>
          node tools/xray/score_page.cjs <marks>
          python tools/xray/evaluate.py page --data <folder> --page <marks>
@@ -23,7 +24,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import data as D  # noqa: E402
-from train import ENCODER, MEAN, SIZE, STD, build, predict  # noqa: E402
+from train import ENCODER, MEAN, SIZE, STD, build, grown, predict  # noqa: E402
 
 
 def findings(chance, low=0.06, least=25, dip=0.7):
@@ -121,7 +122,7 @@ def load(paths, encoder):
     models = []
     for p in paths:
         model = build(encoder, pretrained=False)
-        model.load_state_dict(torch.load(p, map_location="cpu"))
+        model.load_state_dict(grown(torch.load(p, map_location="cpu")))
         models.append(model.cuda().eval())
     return models
 
@@ -134,7 +135,7 @@ def ensemble(models, image, factor=1.0):
 def page_maps(model, image, factor, panoramic, step=SIZE * 3 // 4):
     """What web/xray/worker.js computes: overlapping tiles over the band that holds the teeth."""
     height, width = image.shape
-    x0, y0, x1, y1 = [round(f * (height if i % 2 else width)) for i, f in enumerate((0.12, 0.3, 0.88, 0.82))] if panoramic else (0, 0, width, height)
+    x0, y0, x1, y1 = [round(f * (height if i % 2 else width)) for i, f in enumerate((0.152, 0.22, 0.848, 0.88))] if panoramic else (0, 0, width, height)
     part = np.ascontiguousarray(image[y0:y1, x0:x1])
     big = cv2.resize(part, (round((x1 - x0) * factor), round((y1 - y0) * factor)), interpolation=cv2.INTER_LINEAR if factor > 1 else cv2.INTER_AREA)
     h, w = big.shape
@@ -249,11 +250,11 @@ def true_boxes(s, kinds):
     return [b for b in boxes if b[2] > 0 and b[3] > 0]
 
 
-def drawn_marks(file, kind, shape, least=0):
+def drawn_marks(file, kind, shape, least=0, size=0):
     """The page's own marks of one kind, from score_page.cjs, like findings() gives them."""
     out = []
-    for mark in json.loads(Path(file).read_text()):
-        if mark["kind"] != kind or mark["peak"] < least:
+    for mark in json.loads(Path(file).read_text())["marks"]:
+        if mark["kind"] != kind or mark["peak"] < least or mark["size"] < size:
             continue
         curves = [np.round(np.array(curve) - 0.5).astype(np.int32) for curve in mark["curves"]]
         corner = np.min([c.min(0) for c in curves], 0)
@@ -279,6 +280,7 @@ PAGE = {  # the sets that are scored on the page, and what is labelled in them
     "dutch": lambda root: D.dutch(root, "all"),
     "cluj": lambda root: D.cluj(root, "test_alte_cabinete/Ext-validation"),
     "mopg7": lambda root: D.mopg7(root, "test"),
+    "dentex": D.dentex,
 }
 
 
@@ -293,16 +295,16 @@ def page_files(root, folder):
 
 def page_scores(root, folder, threshold):
     """Counts marks by the settings of the page: found, right and wrong."""
-    kinds = {"cavity": "caries", "lesion": "lesion", "filling": "filling", "crown": "crown", "root filling": "root_filling", "implant": "implant"}
+    kinds = {"cavity": "caries", "lesion": "lesion", "filling": "filling", "crown": "crown", "root filling": "root_filling", "implant": "implant", "impacted": "impacted", "stump": "stump"}
 
     def marks(name, i, s, *which):
         shape = s["image"]().shape if name == "acta" else s["size"][::-1]
         out = []
         for kind in which:
-            least = threshold if kind == "cavity" else SETTINGS[kind][0]
-            if s["panoramic"]:
-                least = PANORAMIC.get(kind, SETTINGS[kind][0])
-            out += drawn_marks(Path(folder) / name / f"{i}.json", kinds[kind], shape, least)
+            least, size = PANORAMIC.get(kind, SETTINGS[kind]) if s["panoramic"] else SETTINGS[kind]
+            if kind == "cavity" and not s["panoramic"]:
+                least = threshold
+            out += drawn_marks(Path(folder) / name / f"{i}.json", kinds[kind], shape, least, size)
         return sorted(out, key=lambda m: -m[0])
 
     def count(name, films, labels, *which):
@@ -336,10 +338,45 @@ def page_scores(root, folder, threshold):
     jobs = [("pearl", D.ROOT, "root filling"), ("lesions", D.RESTORATION, "filling", "crown", "implant")]
     jobs += [(name, label, kind) for name in ("lesions", "mmdental") for label, kind in ((D.CARIES, "cavity"), (D.LESION, "lesion"))]
     jobs += [("dutch", D.CARIES, "cavity"), *(("mopg7", label, kind) for label, kind in ((D.CROWN, "crown"), (D.ROOT, "root filling"), (D.CARIES, "cavity")))]
-    jobs += [("cluj", label, kind) for label, kind in ((D.FILLING, "filling"), (D.CROWN, "crown"), (D.ROOT, "root filling"), (D.IMPLANT, "implant"), (D.CARIES, "cavity"), (D.LESION, "lesion"))]
+    jobs += [("cluj", label, kind) for label, kind in ((D.FILLING, "filling"), (D.CROWN, "crown"), (D.ROOT, "root filling"), (D.IMPLANT, "implant"), (D.CARIES, "cavity"), (D.LESION, "lesion"), (D.IMPACTED, "impacted"), (D.STUMP, "stump"))]
+    jobs += [("mopg7", D.STUMP, "stump"), ("dentex", D.IMPACTED, "impacted")]
     for name, label, *which in jobs:
         if name in ready:  # only the films of mmdental on which that was marked
             count(name, [(i, s) for i, s in ready[name] if name != "mmdental" or true_boxes(s, {label})], {label}, *which)
+    if "dentex" in ready:
+        tooth_scores(Path(folder) / "dentex", ready["dentex"], marks)
+
+
+def tooth_scores(folder, films, marks):
+    """DENTEX outlines whole teeth and gives their numbers."""
+    right = wrong = total = 0
+    found = {"decayed": [0, 0, 0, 0], "with a lesion": [0, 0, 0, 0]}
+    for i, s in films:
+        seen = json.loads((folder / f"{i}.json").read_text())["teeth"]
+        for number, outline in s["teeth"]:
+            on = [t for t in seen if cv2.pointPolygonTest(outline, t["at"], False) >= 0]
+            total += 1
+            if on:
+                middle = outline.mean(0)
+                same = min(on, key=lambda t: np.hypot(*(np.array(t["at"]) - middle)))["id"] == D.universal(number)
+                right, wrong = right + same, wrong + (not same)
+        for (name, count), label, kind, reach in zip(found.items(), (D.CARIES, D.LESION), ("cavity", "lesion"), (4, 25)):
+            teeth = [p for c, p in s["polygons"] if c == label]
+            spot, edge = np.zeros(s["size"][::-1], np.uint8), 2 * max(1, round(reach / s["factor"]))
+            for n, p in enumerate(teeth, 1):  # a lesion lies around the root tip, so mostly beside the tooth
+                cv2.fillPoly(spot, [np.round(p).astype(np.int32)], n)
+                cv2.polylines(spot, [np.round(p).astype(np.int32)], True, n, edge)
+            hit = set()
+            for _, _, _, pixels in marks("dentex", i, s, kind):
+                on = np.bincount(spot.ravel()[pixels], minlength=len(teeth) + 1)[1:]
+                good = len(teeth) > 0 and on.max() >= 0.3 * len(pixels)
+                hit |= {int(on.argmax())} if good else set()
+                count[2] += 1
+                count[3] += good
+            count[0], count[1] = count[0] + len(hit), count[1] + len(teeth)
+    print(f"  dentex: {right} of {total} teeth got their number ({right / total:.0%}), {wrong} another one, {total - right - wrong} none")
+    for name, (hit, teeth, drawn, good) in found.items():
+        print(f"  dentex: marked {hit} of {teeth} teeth {name} ({hit / teeth:.0%}); {good} of {drawn} marks right ({good / max(drawn, 1):.0%})", flush=True)
 
 
 def score_kinds(model, films, kinds, settings, keep=None):
@@ -357,9 +394,7 @@ def score_kinds(model, films, kinds, settings, keep=None):
     if keep is not None:
         keep.append(done)
     for name in kinds:
-        score, size = settings[name]
-        if films[0]["panoramic"]:
-            score = PANORAMIC.get(name, score)
+        score, size = PANORAMIC.get(name, settings[name]) if films[0]["panoramic"] else settings[name]
         total = sum(len(hits) for _, hits in done[name])
         found = sum(any(p >= score and s >= size for p, s in hit) for _, hits in done[name] for hit in hits)
         shown = [share for marks, _ in done[name] for p, s, share in marks if p >= score and s >= size]
@@ -368,8 +403,8 @@ def score_kinds(model, films, kinds, settings, keep=None):
 
 
 # Lowest score and smallest size shown, chosen on --split val. web/xray/model.mjs uses the same ones.
-SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.4, 50)}
-PANORAMIC = {"cavity": 0.5, "lesion": 0.35, "filling": 0.55, "crown": 0.65}  # where panoramics need other scores
+SETTINGS = {"filling": (0.6, 200), "crown": (0.6, 200), "restoration": (0.6, 200), "root filling": (0.7, 200), "implant": (0.5, 200), "lesion": (0.8, 200), "cavity": (0.4, 50), "impacted": (0.4, 800), "stump": (0.5, 300)}
+PANORAMIC = {"cavity": (0.5, 50), "lesion": (0.55, 200), "filling": (0.6, 100), "crown": (0.7, 600), "implant": (0.7, 200)}  # where panoramics need others
 
 
 def main():
