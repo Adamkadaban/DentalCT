@@ -105,6 +105,20 @@ def size_of(source):
     return Image.open(io.BytesIO(source) if isinstance(source, bytes) else source).size
 
 
+def content(image):
+    """The part of a picture inside its empty margins, if they are wide: (x0, y0, x1, y1). Must match content() in web/xray/image.mjs."""
+    height, width = image.shape
+
+    def empty(lines):  # how many lines from the edge on look like the first one
+        busy = (np.abs(lines - lines[0].mean()) > 6).sum(1) > lines.shape[1] * 0.04
+        return int(busy.argmax()) if busy.any() else len(lines)
+
+    a = np.asarray(image).astype(np.float32)
+    x0, y0, x1, y1 = empty(a.T), empty(a), width - empty(a.T[::-1]), height - empty(a[::-1])
+    w, h = x1 - x0, y1 - y0
+    return (x0, y0, x1, y1) if w > width * 0.3 and h > height * 0.3 and (w < width * 0.9 or h < height * 0.9) else (0, 0, width, height)
+
+
 def sample(name, image, width, height, labelled, panoramic=False, **rest):
     factor = PANORAMIC_WIDTH / width if panoramic else WIDTH / max(width, height)
     return {"name": name, "image": image, "size": (width, height), "factor": factor, "panoramic": panoramic, "labelled": labelled, "polygons": [], "boxes": [], "maps": {}, "certain": {}, "unsure": [], "guess": {}, "doubt": {}, "seen": None, "thorough": True, **rest}

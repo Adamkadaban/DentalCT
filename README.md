@@ -58,7 +58,7 @@ How it did on X-rays it never saw in training, checked against dentists' labels:
 - **Panoramics.** Found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 84% of impacted teeth
   and 79% of leftover roots. About 9 in 10 marks on crowns, 8 in 10 on fillings, root canal fillings and impacted teeth, and
   7 in 10 on leftover roots were right.
-- **Cavities and root tips, on panoramics.** Found 254 of 421 cavities, but only 311 of 1,306 in a set that counts far more
+- **Cavities and root tips, on panoramics.** Found 254 of 421 cavities, but only 313 of 1,306 in a set that counts far more
   teeth as decayed. About 7 in 10 of those marks were right. Found 107 of 190 dark areas at root tips, and half of those
   marks were right.
 - **Tooth numbers, on panoramics.** Right for 1,670 of 1,782 teeth.

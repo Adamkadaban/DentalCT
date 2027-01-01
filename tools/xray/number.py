@@ -146,7 +146,9 @@ class Reader(torch.nn.Module):
 def read(net, image, least=0.5):
     """(the tooth at every place of the view, how the picture was moved there)"""
     height, width = image.shape
-    M = move(width, height)
+    left, top, right, bottom = D.content(image)
+    M = move(right - left, bottom - top)
+    M[:, 2] -= M[:, :2] @ (left, top)
     step = max(1, int(1 / (M[0, 0] * 1.5)))
     small = cv2.resize(image, (width // step, height // step), interpolation=cv2.INTER_AREA) if step > 1 else image
     x = (view(small, M @ np.diag([step, step, 1.0])).astype(np.float32) / 255 - MEAN) / STD

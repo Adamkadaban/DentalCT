@@ -133,9 +133,12 @@ def ensemble(models, image, factor=1.0):
 
 @torch.no_grad()
 def page_maps(model, image, factor, panoramic, step=SIZE * 3 // 4):
-    """What web/xray/worker.js computes: overlapping tiles over the band that holds the teeth."""
+    """What web/xray/worker.js computes: overlapping tiles over the band that holds the teeth. factor: for the
+    whole picture; a panoramic's empty margins don't count, so its teeth are read larger if it has any."""
     height, width = image.shape
-    x0, y0, x1, y1 = [round(f * (height if i % 2 else width)) for i, f in enumerate((0.152, 0.22, 0.848, 0.88))] if panoramic else (0, 0, width, height)
+    left, top, right, bottom = D.content(image) if panoramic else (0, 0, width, height)
+    factor *= width / (right - left)
+    x0, y0, x1, y1 = [round(top + f * (bottom - top) if i % 2 else left + f * (right - left)) for i, f in enumerate((0.152, 0.22, 0.848, 0.88))] if panoramic else (0, 0, width, height)
     part = np.ascontiguousarray(image[y0:y1, x0:x1])
     big = cv2.resize(part, (round((x1 - x0) * factor), round((y1 - y0) * factor)), interpolation=cv2.INTER_LINEAR if factor > 1 else cv2.INTER_AREA)
     h, w = big.shape

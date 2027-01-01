@@ -1,8 +1,9 @@
-import { View2D, outline } from "../view2d.mjs?v=20270101a";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, lookAt, halfFloats } from "./image.mjs?v=20270101a";
-import { MODEL } from "./model.mjs?v=20270101a";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20270101a";
-import { TOOTH_INFO } from "../autoseg.mjs?v=20270101a";
+import { View2D, outline } from "../view2d.mjs?v=20270101c";
+import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, content, cut, lookAt, halfFloats } from "./image.mjs?v=20270101c";
+import { MODEL } from "./model.mjs?v=20270101c";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20270101c";
+import { TOOTH_INFO } from "../autoseg.mjs?v=20270101c";
+import { spell } from "./numbers.mjs?v=20270101c";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, check = (kind) => !!(KINDS[kind].range || KINDS[kind].check), CHECK = Object.keys(KINDS).filter(check), WORK = Object.keys(KINDS).filter((k) => !check(k));
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -12,7 +13,7 @@ const visible = (kind) => !S.clean && $(`#show-${kind}`).checked, toCheck = (f) 
 // The slider runs from the strictest to the loosest useful setting.
 const threshold = (kind, film) => { const { range, show } = { ...KINDS[kind], ...film.plan.panoramic && KINDS[kind].panoramic }; if (!range) return show; const at = $("#sensitivity").value / 50, i = at < 1 ? 0 : 1; return range[i] * (range[i + 1] / range[i]) ** (at - i); };
 const passing = (film) => film.found?.filter((f) => f.peak >= threshold(f.kind, film)) || [];
-const numbered = (f) => f.teeth?.length ? f.teeth.length > 1 ? `${f.teeth[0]}–${f.teeth.at(-1)}` : `${f.teeth[0]}` : "";
+const numbered = (f) => spell(f.teeth || []);
 // The list: on panoramics one entry per tooth, in the order of their numbers, on other films one per finding,
 // with letters, because there a number would look like a tooth's.
 function entries(film, marks) {
@@ -20,6 +21,9 @@ function entries(film, marks) {
   if (!film.teeth) return out.map((g, i) => ({ ...g, name: i < 26 ? String.fromCharCode(65 + i) : `${i + 1}` }));
   return out.sort((a, b) => (parseInt(a.name) || 99) - (parseInt(b.name) || 99)).map((g) => ({ ...g, name: g.name || "•" }));
 }
+// How many teeth, or places without a number, these marks are about: one outline can cover several leftover roots.
+const teethIn = (marks) => new Set(marks.flatMap((f, i) => f.teeth?.length ? f.teeth : [`none ${i}`])).size;
+const teethAndPlaces = (marks) => { const teeth = new Set(marks.flatMap((f) => f.teeth || [])).size, other = marks.filter((f) => !f.teeth?.length).length; return [teeth && `${teeth} ${teeth === 1 ? "tooth" : "teeth"}`, other && `${other} ${teeth ? "other " : ""}${other === 1 ? "place" : "places"}`].filter(Boolean).join(" and "); };
 const together = (f, g) => f === g || !!(f && g && toCheck(f) && toCheck(g) && numbered(f) && numbered(f) === numbered(g));
 // What is on the picture now, things to check first.
 const shown = (film) => passing(film).filter((f) => visible(f.kind)).sort((a, b) => toCheck(b) - toCheck(a));
@@ -54,33 +58,37 @@ const view = new View2D($("#image"), {
       }
       context.setLineDash([]);
     });
-    const taken = [], [w, h] = view.size, within = ([x, y]) => x > 0 && y > 0 && x < w && y < h; // taken: where words already are
-    const marks = shown(film), checks = marks.filter(toCheck), crowded = (x, y, dx, dy) => taken.some(([a, b]) => Math.abs(a - x) < dx && Math.abs(b - y) < dy);
+    const taken = [], [w, h] = view.size, within = ([x, y]) => x > 0 && y > 0 && x < w && y < h; // taken: where words already are, and half their width and height
+    const marks = shown(film), checks = marks.filter(toCheck), crowded = (x, y, half) => taken.some(([a, b, across, up]) => Math.abs(a - x) < across + half && Math.abs(b - y) < up + 6);
     const inside = (list, x, y) => { const [u, v] = view.toImage(x, y); context.save(); context.setTransform(1, 0, 0, 1, 0, 0); const on = list.some(({ box: [a, b, c, d], path }) => u > a && u < c && v > b && v < d && context.isPointInPath(path, u, v)); context.restore(); return on; };
     if (film.teeth && !S.clean && view.zoom <= 1.01 && !view.center) { // X-rays show the mouth from the front, so the patient's right is on the left
       const [l, t] = view.toScreen(0, 0), [r, b] = view.toScreen(film.width, film.height), low = t + (b - t) * 0.84, style = { color: "rgba(232,238,242,.8)", font: "500 12px system-ui, sans-serif" }; if (r - l > 600) { view.text(context, "Patient’s right", Math.max(l, 0) + 12, low, style); view.text(context, "Patient’s left", Math.min(r, w) - 12, low, { ...style, align: "right" }); }
     }
-    if (film.teeth && $("#show-numbers").checked && !S.clean && view.scale[0] * film.width > 700) for (const { id, end } of film.teeth) {
-      if (checks.some((f) => f.teeth.includes(id))) continue; // its own mark has the number
-      const [x, v] = view.toScreen(...end), y = [9, -8, -22].map((d) => v + (id <= 16 ? -d : d)).find((y) => !crowded(x, y, 17, 12) && ![-7, 7].some((s) => inside(checks, x + s, y))); if (y === undefined || !within([x, v])) continue; // too crowded until zoomed in
-      taken.push([x, y]); view.text(context, `${id}`, x, y, { align: "center", color: "rgba(232,238,242,.85)", font: "600 11px system-ui, sans-serif" });
-    }
     // Numbers sit just outside their own mark, on whichever side is free. A lower tooth's sits below it if possible.
     const list = [...entries(film, checks), ...marks.filter((f) => !toCheck(f)).map((f) => ({ marks: [f] }))];
     // A tooth's number is repeated on marks that lie further from the first.
-    const labels = list.flatMap(({ name, marks: [first, ...more] }) => [{ name, f: first }, ...more.filter((f) => { const [a, b] = [first, f].map((m) => view.toScreen((m.box[0] + m.box[2]) / 2, (m.box[1] + m.box[3]) / 2)); return Math.hypot(a[0] - b[0], a[1] - b[1]) > 48; }).map((f) => ({ name, f }))]);
+    const labels = list.flatMap(({ name, marks: [first, ...more] }) => [{ name, f: first }, ...more.filter((f) => { const [a, b] = [first, f].map((m) => view.toScreen((m.box[0] + m.box[2]) / 2, (m.box[1] + m.box[3]) / 2)); return Math.hypot(a[0] - b[0], a[1] - b[1]) > 48; }).map((f) => ({ name, f }))]).sort((a, b) => together(b.f, S.picked) - together(a.f, S.picked));
     labels.forEach(({ name, f }) => {
       const on = together(f, S.picked) || together(f, S.hovered), words = name || (on ? `${numbered(f) ? `#${numbered(f)} ` : ""}${KINDS[f.kind].one}` : ""); if (!words) return;
       const [left, top] = view.toScreen(f.box[0], f.box[1]), [right, bottom] = view.toScreen(f.box[2], f.box[3]); if (left > w || right < 0 || top > h || bottom < 0) return; // zoomed past it
       if (!toCheck(f)) { view.text(context, words, right + 6, top - 4, { color: "#fff", font: "600 13px system-ui, sans-serif" }); return; }
-      const R = 9, up = film.teeth && f.teeth[0] > 16 ? 1 : -1, spots = [[1, up], [-1, up], [0, up], [1, 0], [-1, 0], [1, -up], [-1, -up], [0, -up]].map(([dx, dy]) => {
-        const far = f.curves[0].reduce((best, p) => p[0] * dx + p[1] * dy > best[0] * dx + best[1] * dy ? p : best), [x, y] = view.toScreen(...far), n = Math.hypot(dx, dy); return [x + dx / n * (R + 5), y + dy / n * (R + 5)];
+      context.font = "700 11px system-ui, sans-serif"; const R = 9, wide = Math.max(R, context.measureText(words).width / 2 + 5), up = film.teeth && f.teeth[0] > 16 ? 1 : -1, spots = [...f.teeth?.length > 1 ? [[0, up]] : [], [1, up], [-1, up], [0, up], [1, 0], [-1, 0], [1, -up], [-1, -up], [0, -up]].map(([dx, dy]) => {
+        const far = f.curves[0].reduce((best, p) => p[0] * dx + p[1] * dy > best[0] * dx + best[1] * dy ? p : best), [x, y] = view.toScreen(...far), n = Math.hypot(dx, dy); return [x + dx / n * (wide + 5), y + dy / n * (R + 5)];
       });
-      const free = ([x, y]) => x > R && y > R && x < w - R && y < h - R && taken.every(([a, b]) => Math.hypot(a - x, b - y) > 2 * R + 2) && !inside(marks, x, y), spot = spots.find(free) || spots[0].map((v, k) => Math.max(R + 1, Math.min((k ? h : w) - R - 1, v)));
-      taken.push(spot); const [x, y] = spot, { color } = KINDS[f.kind];
-      context.beginPath(); context.arc(x, y, R, 0, 2 * Math.PI); context.fillStyle = on ? color : "rgba(15,18,22,.88)"; context.fill(); context.lineWidth = 1.25; context.strokeStyle = color; context.stroke();
-      context.font = "700 11px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle"; context.fillStyle = on ? "#14100a" : color; context.fillText(words, x, y + 0.5);
+      const apart = ([a, b, half], x, y) => Math.hypot(Math.max(0, Math.abs(a - x) - Math.max(0, half - R) - wide + R), b - y) > 2 * R + 2, others = checks.filter((o) => !together(o, f));
+      const gap = (o, x, y) => o.curves.flat().reduce((least, p) => { const [a, b] = view.toScreen(...p); return Math.min(least, Math.hypot(Math.max(0, Math.abs(a - x) - wide), Math.max(0, Math.abs(b - y) - R))); }, Infinity);
+      // Nearer to its own mark than to any other one. If there is no such place, it waits until the view is zoomed in.
+      const free = ([x, y]) => x > wide && y > R && x < w - wide && y < h - R && taken.every((t) => apart(t, x, y)) && !inside(marks, x, y) && others.every((o) => gap(o, x, y) > Math.max(2, gap(f, x, y)));
+      const spot = spots.find(free) || on && spots[0].map((v, k) => Math.max((k ? R : wide) + 1, Math.min((k ? h : w) - (k ? R : wide) - 1, v))); if (!spot) return;
+      taken.push([...spot, wide, R]); const [x, y] = spot, { color } = KINDS[f.kind];
+      context.beginPath(); context.roundRect(x - wide, y - R, 2 * wide, 2 * R, R); context.fillStyle = on ? color : "rgba(15,18,22,.88)"; context.fill(); context.lineWidth = 1.25; context.strokeStyle = color; context.stroke();
+      context.textAlign = "center"; context.textBaseline = "middle"; context.fillStyle = on ? "#14100a" : color; context.fillText(words, x, y + 0.5);
     });
+    if (film.teeth && $("#show-numbers").checked && !S.clean && view.scale[0] * film.width > 700) for (const { id, end } of film.teeth) {
+      if (checks.some((f) => f.teeth.includes(id))) continue; // its own mark has the number
+      const [x, v] = view.toScreen(...end), y = [9, -8, -22].map((d) => v + (id <= 16 ? -d : d)).find((y) => !crowded(x, y, 9) && ![-7, 7].some((s) => inside(checks, x + s, y))); if (y === undefined || !within([x, v])) continue; // too crowded until zoomed in
+      taken.push([x, y, 8, 6]); view.text(context, `${id}`, x, y, { align: "center", color: "rgba(232,238,242,.85)", font: "600 11px system-ui, sans-serif" });
+    }
   },
 });
 // The mark under a point, or the closest one within a fingertip of it.
@@ -123,8 +131,9 @@ function row(film, { name, marks }) {
   note.textContent = `${y < 0.5 ? "Top" : "Bottom"} ${x < 0.4 ? "left" : x > 0.6 ? "right" : "middle"} of the picture${either ? ", next to a root canal filling" : f.kind === "caries" && !film.plan.panoramic ? `. ${MODEL.strength(f.peak)} mark.` : ""}`;
   if (film.teeth) { // the tooth, and under it what was found on it
     const tooth = TOOTH_INFO.get(f.teeth[0]), counts = new Map(); for (const g of marks) counts.set(g.kind, (counts.get(g.kind) || 0) + 1);
-    title.textContent = tooth ? `#${name} ${tooth.anatomy[0].toUpperCase()}${tooth.anatomy.slice(1).replace("first", "1st").replace("second", "2nd").replace("third", "3rd")}` : "Not on a tooth"; if (tooth) title.title = `FDI ${tooth.fdi}`;
-    note.replaceChildren(...[...counts].map(([kind, n]) => { const what = document.createElement("span"), key = document.createElement("i"); key.className = `dot ${kind}`; what.append(key, n > 1 ? `${n} ${KINDS[kind].many.toLowerCase()}` : KINDS[kind].one); return what; })); note.className = "kinds";
+    const many = f.teeth.length > 1, last = TOOTH_INFO.get(f.teeth.at(-1)), side = many ? tooth.anatomy.split(" ").slice(0, 2).filter((word) => last.anatomy.split(" ").includes(word)).join(" ") : tooth?.anatomy;
+    title.textContent = tooth ? `#${name} ${side[0].toUpperCase()}${side.slice(1).replace("first", "1st").replace("second", "2nd").replace("third", "3rd")}` : "No tooth identified"; if (tooth) title.title = `FDI ${f.teeth.map((id) => TOOTH_INFO.get(id).fdi).join(", ")}`;
+    note.replaceChildren(...[...counts].map(([kind, n]) => { const what = document.createElement("span"), key = document.createElement("i"); key.className = `dot ${kind}`; what.append(key, n > 1 ? `${n} ${KINDS[kind].many.toLowerCase()}` : many ? KINDS[kind].many : KINDS[kind].one); return what; })); note.className = "kinds";
   }
   text.append(title, note); button.append(thumb, text); button.setAttribute("aria-pressed", String(marks.includes(S.picked))); item.marks = marks; item.append(button);
   button.onclick = () => marks.includes(S.picked) ? (view.fit(), pick(null)) : pick(f); button.onpointerenter = () => hover(f); button.onpointerleave = () => hover(null); return item;
@@ -135,12 +144,12 @@ function render() {
   if (done) {
     if (S.picked && !all.includes(S.picked)) S.picked = null;
     const teeth = film.hasTeeth, checks = all.filter(toCheck).length, n = entries(film, all.filter(toCheck)).length;
-    $("#summary").textContent = !teeth ? "No teeth found" : checks ? `${n} ${film.teeth ? n === 1 ? "tooth" : "teeth" : n === 1 ? "thing" : "things"} to check` : "No cavities or root tip problems marked";
+    $("#summary").textContent = !teeth ? "No teeth found" : checks ? `${film.teeth ? teethAndPlaces(all.filter(toCheck)) : `${n} ${n === 1 ? "thing" : "things"}`} to check` : "No cavities or root tip problems marked";
     $("#summary-note").textContent = !teeth ? "Is this a dental X-ray?" : checks ? "Marks can be wrong, and problems can be missed. Not a diagnosis." : `That isn't an all-clear. ${film.plan.panoramic ? "On panoramics it misses about half of them" : "It can miss them"}. Not a diagnosis.`;
     $("#tips-note").hidden = film.plan.panoramic || all.some((f) => f.kind === "lesion"); $("#hide").setAttribute("aria-pressed", String(S.clean));
     $("#findings").replaceChildren(...list.map((entry) => row(film, entry)));
     $("#show-numbers").closest("label").hidden = !film.teeth;
-    for (const kind in KINDS) { const n = all.filter((f) => f.kind === kind).length; $(`#show-${kind}`).closest("label").hidden = !!KINDS[kind].only && (KINDS[kind].only === "panoramic") !== film.plan.panoramic; $(`#count-${kind}`).textContent = n; $(`#show-${kind}`).closest("label").classList.toggle("none", !n); }
+    for (const kind in KINDS) { const mine = all.filter((f) => f.kind === kind), n = kind === "stump" ? teethIn(mine) : mine.length; $(`#show-${kind}`).closest("label").hidden = !!KINDS[kind].only && (KINDS[kind].only === "panoramic") !== film.plan.panoramic; $(`#count-${kind}`).textContent = n; $(`#show-${kind}`).closest("label").classList.toggle("none", !n); }
     const weaker = film.found.filter(toCheck).length - checks; $("#hidden-marks").textContent = weaker ? `${weaker} weaker hidden` : ""; $("#sensitivity").setAttribute("aria-valuetext", `${checks} shown, ${weaker} hidden`);
   } else {
     $("#working-title").textContent = film.failed ? "Couldn't read this X-ray" : film.reading ? "Reading the X-ray" : "Waiting"; $("#working-text").textContent = film.failed || (film.reading ? film.progress?.[0] || "" : "");
@@ -149,7 +158,7 @@ function render() {
   for (const b of document.querySelectorAll("[data-kind]")) { b.setAttribute("aria-pressed", String((b.dataset.kind === "panoramic") === film.plan.panoramic)); b.disabled = !!film.reading; }
   $("#films").hidden = S.films.length < 2;
   for (const f of S.films) {
-    const n = f.found ? entries(f, passing(f).filter(toCheck)).length : 0, state = f.failed ? "couldn't be read" : f.found ? `${n} to check` : "not read yet";
+    const n = f.found ? f.teeth ? teethIn(passing(f).filter(toCheck)) : entries(f, passing(f).filter(toCheck)).length : 0, state = f.failed ? "couldn't be read" : f.found ? `${n} to check` : "not read yet";
     f.tab.setAttribute("aria-current", String(f === film)); f.tab.setAttribute("aria-label", `${f.name}, ${state}`); f.tab.classList.toggle("failed", !!f.failed); f.badge.textContent = f.failed ? "!" : f.found ? n : "…"; f.badge.hidden = f.found && !n;
   }
   view.draw();
@@ -161,7 +170,7 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20270101a", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20270101c", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
     film.failed = null; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
@@ -171,7 +180,7 @@ function read(film) {
       if (data.phase === "error") fail(data.message);
       if (data.phase === "done") {
         const { maps, found, teeth, provider } = data; Object.assign(film, { maps, teeth, provider, reading: false });
-        let covered = 0; for (const v of maps.tooth) if (v > 127) covered++; film.hasTeeth = covered > maps.tooth.length * 0.01;
+        const [l, t, r, b] = film.inner; let covered = 0; for (const v of maps.tooth) if (v > 127) covered++; film.hasTeeth = !!teeth?.length || covered > (r - l) * (b - t) * 0.01;
         for (const f of found) f.path = shape(f);
         film.found = found; render(); resolve();
       }
@@ -184,7 +193,7 @@ function thumbnail(film) {
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
 let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20270101a").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
+const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20270101c").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {
@@ -195,8 +204,9 @@ async function openFiles(files) {
       if (full.width < 200 || full.height < 200 || full.width * full.height > 6e7) throw new Error("the image is too small or too large");
       // Phone photos have far more pixels than any X-ray; more than this only costs time.
       const { image, width, height } = preshrink(normalise(full.gray), full.width, full.height, Math.max(full.width, full.height) > 4800 ? 0.5 : 1);
-      const look = lookAt(image, width, height, await kindWeights()), panoramic = full.panoramic ?? look.panoramic;
-      const film = { name: file.name, width, height, image, look, plan: readingPlan(width, height, panoramic, look.size[+panoramic]) }; S.films.push(film);
+      const look = lookAt(image, width, height, await kindWeights()), panoramic = full.panoramic ?? look.panoramic, inner = content(image, width, height), [l, t, r, b] = inner;
+      if (r - l < width || b - t < height) look.size[1] = lookAt(cut(image, width, inner), r - l, b - t, await kindWeights()).size[1];
+      const film = { name: file.name, width, height, image, look, inner, plan: readingPlan(width, height, panoramic, look.size[+panoramic], inner) }; S.films.push(film);
       $("#drop").hidden = true; $("#workspace").hidden = $("#open").hidden = false; thumbnail(film);
       if (!first) select(first = film);
       S.queue = S.queue.then(() => read(film));
@@ -224,7 +234,7 @@ for (const b of document.querySelectorAll("[data-example]")) b.onclick = () => {
 $("#sensitivity").oninput = render;
 function reread(film) { Object.assign(film, { found: null, teeth: null, failed: null, progress: null, teethPath: null }); S.picked = null; render(); S.queue = S.queue.then(() => film.found || read(film)); }
 $("#retry").onclick = () => reread(S.current);
-for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic, film.look.size[+panoramic]); reread(film); };
+for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic, film.look.size[+panoramic], film.inner); reread(film); };
 $("#contrast").oninput = () => { S.width = 4 ** ((50 - $("#contrast").value) / 50); show(); };
 $("#show-teeth").onchange = $("#show-numbers").onchange = () => { S.clean = false; render(); }; $("#hide").onclick = () => { S.clean = !S.clean; render(); }; $("#invert").onchange = () => { show(); render(); };
 $("#reset").onclick = () => { resetView(); pick(null); }; $("#status").onclick = () => status();

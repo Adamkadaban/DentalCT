@@ -3,7 +3,7 @@
 // Layout (gzip-compressed): "DCTR" | u32 header length | JSON header | teeth | pulp?
 // Version 2: teeth is four byte planes (best class, second class, their probabilities), pulp is a
 // probability per voxel. Version 1 (plain labels) still opens.
-import { packLabels } from "./anatomy.mjs?v=20270101a";
+import { packLabels } from "./anatomy.mjs?v=20270101c";
 const MAGIC = [0x44, 0x43, 0x54, 0x52];
 const MAX_HEADER = 1 << 16, MAX_LABELS = 1 << 29;
 const product = (shape) => shape.reduce((a, b) => a * b, 1);

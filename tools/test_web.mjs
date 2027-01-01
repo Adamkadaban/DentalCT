@@ -7,9 +7,9 @@ import { buildAnatomy, dropStrays, joinCrowns, cleanTooth, joinCanal, packLabels
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, halfFloats, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, content, halfFloats, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
 import { shapeOf, contours, area } from "../web/xray/shape.mjs";
-import { VIEW, findTeeth, numbersAt } from "../web/xray/numbers.mjs";
+import { VIEW, findTeeth, numbersAt, spell, withRoots } from "../web/xray/numbers.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
 
@@ -288,6 +288,20 @@ test("a crown inside a filling joins it, one beside it doesn't", () => {
   assert.deepEqual(found.map((m) => [m.kind, m.pixels.length]), [["filling", 900], ["crown", 100]]); assert.equal(maps.filling[15 * w + 15], 200);
 });
 
+test("a dark area far from any root is not shown", () => {
+  const mark = (kind, x, teeth = []) => ({ kind, teeth, box: [x, 100, x + 20, 120] }), found = [mark("lesion", 0), mark("lesion", 300, [14]), mark("stump", 600), mark("lesion", 640), mark("lesion", 680), mark("caries", 900)];
+  assert.deepEqual(withRoots(found, 2).map((m) => `${m.kind} ${m.box[0]}`), ["lesion 300", "stump 600", "lesion 640", "caries 900"]);
+});
+
+test("a panoramic's empty margins are left out, and a film without them is read as before", () => {
+  const w = 400, h = 200, image = new Uint8Array(w * h), put = (x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) image[y * w + x] = 40 + (x * 7 + y * 13) % 150; };
+  put(50, 20, 350, 180); for (let y = 95; y < 101; y++) image[y * w + 20] = 255; // the margin has a letter
+  assert.deepEqual(content(image, w, h), [50, 20, 350, 180]);
+  const plan = readingPlan(w, h, true, 1, [50, 20, 350, 180]); assert.equal(plan.factor, 3480 / 300); assert.deepEqual(plan.area, [96, 55, 304, 161]);
+  assert.equal(readingPlan(w, h, true, 0.8, [50, 20, 350, 180]).factor, 3480 / 300, "with margins it is taken for a whole one"); assert.equal(readingPlan(w, h, true, 0.5, [50, 20, 350, 180]).factor, 3480 * 0.5 / 300, "unless it clearly isn't");
+  put(0, 0, w, h); assert.deepEqual(content(image, w, h), [0, 0, w, h]); assert.deepEqual(content(new Uint8Array(w * h), w, h), [0, 0, w, h], "an empty picture");
+});
+
 test("root-tip marks need a tooth and never sit on the film's frame", () => {
   const w = 400, h = 300, image = new Uint8Array(w * h).fill(90), tooth = new Uint8Array(w * h), map = new Uint8Array(w * h), put = (m, x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = v; };
   put(image, 0, 0, w, 40, 255); put(tooth, 80, 50, 120, 200, 255); put(image, 80, 50, 120, 200, 200);
@@ -307,6 +321,7 @@ test("findings on a panoramic get the number of their tooth, or of the gap they 
   assert.deepEqual(numbersAt(box(left(2) + 6, 100, left(2) + 20, 160), seen), [3], "an implant behind the last tooth");
   assert.deepEqual(numbersAt(box(left(4) + 8, 301, left(4) + 30, 312), seen, { beside: true }), [28], "a dark area below a root");
   assert.deepEqual(numbersAt(box(left(3) + 6, 150, left(5) - 6, 168), seen, { several: true }), [4, 5], "a bridge");
+  assert.deepEqual([[7], [4, 5], [13, 14, 15], [13, 15], []].map(spell), ["7", "4, 5", "13–15", "13, 15", ""]);
   assert.deepEqual(numbersAt([[10, 10]], { map: seen.map, teeth: new Map() }), []);
 });
 

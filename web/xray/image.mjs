@@ -85,13 +85,27 @@ export function normalise(gray) {
 
 // The models learned from teeth at one size: a whole small film 1400 px long, a whole panoramic 3480 px wide
 // (WIDTH and PANORAMIC_WIDTH in tools/xray/data.py). size: how long this picture is, in whole films. Of a
-// whole panoramic, only the band holding the teeth is read. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
-export function readingPlan(width, height, panoramic, size = 1) {
-  const long = Math.max(width, height), films = Math.abs(Math.log2(size)) < SURE ? 1 : Math.min(2.5, Math.max(0.2, size));
-  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.152, 0.22, 0.848, 0.88].map((f, i) => Math.round(f * (i % 2 ? height : width))) };
+// whole panoramic, only the band holding the teeth is read, and its size is that of the part inside its margins. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
+export function readingPlan(width, height, panoramic, size = 1, [left, top, right, bottom] = [0, 0, width, height]) {
+  const framed = panoramic && (right - left < width || bottom - top < height), long = framed ? Math.max(right - left, bottom - top) : Math.max(width, height), films = Math.abs(Math.log2(size)) < (framed ? FRAMED : SURE) ? 1 : Math.min(2.5, Math.max(0.2, size));
+  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.152, 0.22, 0.848, 0.88].map((f, i) => Math.round(i % 2 ? top + f * (bottom - top) : left + f * (right - left))) };
   return { panoramic, factor: (panoramic ? 3480 : 1400) * films / long, area: [0, 0, width, height] };
 }
-const SURE = 0.2; // smaller differences than this (15%) are within the guess's own error, so the usual size stays
+// The part of a picture inside its empty margins: [x0, y0, x1, y1]. Some clinics export panoramics with wide
+// black ones, perhaps with an R and an L in them. Narrow ones don't count. Must match content() in tools/xray/data.py.
+export function content(image, width, height) {
+  const empty = (n, across, at) => { // how many lines from the edge on look like the first one
+    let shade = 0, k = 0; for (let j = 0; j < across; j++) shade += at(0, j) / across;
+    for (; k < n; k++) { let busy = 0; for (let j = 0; j < across; j++) if (Math.abs(at(k, j) - shade) > 6) busy++; if (busy > across * 0.04) break; }
+    return k;
+  };
+  const pixel = (x, y) => image[y * width + x], part = [empty(width, height, pixel), empty(height, width, (y, x) => pixel(x, y)), width - empty(width, height, (x, y) => pixel(width - 1 - x, y)), height - empty(height, width, (y, x) => pixel(x, height - 1 - y))], [w, h] = [part[2] - part[0], part[3] - part[1]];
+  return w > width * 0.3 && h > height * 0.3 && (w < width * 0.9 || h < height * 0.9) ? part : [0, 0, width, height];
+}
+export function cut(image, width, [x0, y0, x1, y1]) {
+  const out = new Uint8Array((x1 - x0) * (y1 - y0)); for (let y = y0; y < y1; y++) out.set(image.subarray(y * width + x0, y * width + x1), (y - y0) * (x1 - x0)); return out;
+}
+const SURE = 0.2, FRAMED = 0.5; // smaller differences than this (15%) are within the guess's own error, so the usual size stays. A panoramic with margins is nearly always a whole one, and there the guess is 14% off on average
 
 // What a picture shows, before it is read: screenshots and crops come in any shape and size.
 // image: normalised gray. weights: kind.bin, trained by tools/xray/kind.py.

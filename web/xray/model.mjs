@@ -33,6 +33,6 @@ export const MODEL = {
     "Dark areas at root tips, on periapicals: at one clinic it marked 199 of 246 films with a lesion and 3 of 239 healthy ones. Elsewhere it found 87 of 144 lesions, and 6 in 7 of those marks were right.",
     "Pictures of a single tooth: marked 114 of 120 with a cavity and 34 of 289 healthy ones.",
     "Panoramics: found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 84% of impacted teeth and 79% of leftover roots. About 9 in 10 marks on crowns, 8 in 10 on fillings, root canal fillings and impacted teeth, and 7 in 10 on leftover roots were right. 1,670 of 1,782 teeth got the right number.",
-    "Cavities on panoramics: found 254 of 421, but only 311 of 1,306 in a set that counts far more teeth as decayed. About 7 in 10 marks were right. Dark areas at root tips: found 107 of 190, and half of the marks were right.",
+    "Cavities on panoramics: found 254 of 421, but only 313 of 1,306 in a set that counts far more teeth as decayed. About 7 in 10 marks were right. Dark areas at root tips: found 107 of 190, and half of the marks were right.",
   ],
 };

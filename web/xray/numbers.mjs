@@ -1,7 +1,7 @@
 // Which tooth is which on a panoramic. A small network sees the whole jaw at once, because a tooth's number
 // depends on its neighbours and its side. No DOM, so it runs in Node tests. Trained by tools/xray/number.py.
-import { universal } from "../autoseg.mjs?v=20270101a";
-import { preshrink } from "./image.mjs?v=20270101a";
+import { universal } from "../autoseg.mjs?v=20270101c";
+import { preshrink } from "./image.mjs?v=20270101c";
 
 export const VIEW = { width: 768, height: 384 };
 const SCALE = VIEW.width / (0.696 * 3480); // its pixels per pixel at the tile model's scale
@@ -58,6 +58,16 @@ export function numbersAt(points, { map, teeth }, { beside = false, several = fa
   if (left && right) { if (right[1] - left[1] < 2) return most().slice(0, 1).map(([c]) => universal(fdi(c))); k = Math.max(left[1] + 1, Math.min(right[1] - 1, Math.round(left[1] + (right[1] - left[1]) * (x - left[0]) / Math.max(1, right[0] - left[0])))); } else k = left ? left[1] + 1 : right[1] - 1;
   return k < 0 || k > 15 ? [] : [toothAt(k, top)];
 }
+
+// A dark area at a root tip needs a root: a numbered tooth, or a leftover root or root canal filling close by.
+// Without one it is the nose, the sinus or the jaw joint. reach: 3.5 mm, in pixels at the tile model's scale.
+export function withRoots(found, factor, reach = 50) {
+  const roots = found.filter((m) => m.kind === "stump" || m.kind === "root_filling").map((m) => m.box), near = ([a, b, c, d], [e, f, g, h]) => Math.max(a - g, e - c, b - h, f - d) < reach / factor;
+  return found.filter((m) => m.kind !== "lesion" || m.teeth.length || roots.some((box) => near(m.box, box)));
+}
+
+// Tooth numbers in few characters: 4, 5 or 13–15 or 13, 15.
+export const spell = (ids) => ids.length > 2 && ids.at(-1) - ids[0] === ids.length - 1 ? `${ids[0]}–${ids.at(-1)}` : ids.join(", ");
 
 // What the page shows of the teeth themselves, in the picture's pixels.
 export const listTeeth = ({ teeth }, { toPicture }) => [...teeth].map(([c, t]) => ({ id: universal(fdi(c)), at: toPicture(t.x, t.y), end: toPicture(...t.end) })).sort((a, b) => a.id - b.id);
