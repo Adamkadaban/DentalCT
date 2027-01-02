@@ -1,8 +1,8 @@
 // Outlines of teeth, pulp and canals where a flat section cuts the anatomy fields.
 // A section maps image pixels to voxels: voxel = base + u * du + v * dv (z,y,x). `scale` is each voxel
 // side in pixels, given when that isn't 1, so that du * scale and dv * scale have length 1.
-import { fieldSampler, EDGE } from "./anatomy.mjs?v=20270101c";
-import { outline } from "./view2d.mjs?v=20270101c";
+import { fieldSampler, EDGE } from "./anatomy.mjs?v=20270101d";
+import { outline } from "./view2d.mjs?v=20270101d";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const crossed = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -71,22 +71,19 @@ function bounds(data, [Z, Y, X]) {
   return [low, high];
 }
 
-// Panoramic outlines: each tooth's largest value across the slab at every (column, z).
-export async function panoramicOutlines(anatomy, frame, depth, slab, canalSlab, breathe, step = 2) {
+// Panoramic outlines: where the curved slice along the arch cuts each tooth, as on the flat slices.
+export async function panoramicOutlines(anatomy, frame, depth, canalSlab, breathe, step = 2) {
   const columns = Math.floor((frame.count - 1) / step) + 1, rows = Math.floor((depth - 1) / step) + 1, { ratio, shape: [Z, Y, X] } = anatomy.grid;
   const pick = new Map(), canal = new Float32Array(columns * rows), canalAt = fieldSampler({ data: anatomy.canal, shape: anatomy.grid.shape });
   const teeth = anatomy.teeth.map((tooth) => ({ tooth, at: (tooth.sampler ||= fieldSampler(tooth.field)), low: tooth.field.origin, high: tooth.field.origin.map((o, a) => o + tooth.field.shape[a]) }));
   for (let c = 0; c < columns; c++) {
     if (c % 16 === 0) await breathe?.();
     const i = c * step, [px, py] = frame.points[i], [nx, ny] = frame.normals[i];
-    for (let o = -slab; o <= slab; o += 2) {
-      const x = (px + nx * o) / ratio[2], y = (py + ny * o) / ratio[1];
-      if (x < 0 || y < 0 || x > X - 1 || y > Y - 1) continue;
-      for (const t of teeth) {
-        if (x < t.low[2] - 1 || x > t.high[2] || y < t.low[1] - 1 || y > t.high[1]) continue;
-        let field = pick.get(t.tooth.id); if (!field) pick.set(t.tooth.id, field = new Float32Array(columns * rows));
-        for (let r = 0; r < rows; r++) { const z = (depth - 1 - r * step) / ratio[0]; if (z < t.low[0] - 1 || z > t.high[0]) continue; const v = t.at(z, y, x), p = r * columns + c; if (v > field[p]) field[p] = v; }
-      }
+    const x = px / ratio[2], y = py / ratio[1];
+    for (const t of teeth) {
+      if (x < t.low[2] - 1 || x > t.high[2] || y < t.low[1] - 1 || y > t.high[1]) continue;
+      let field = pick.get(t.tooth.id); if (!field) pick.set(t.tooth.id, field = new Float32Array(columns * rows));
+      for (let r = 0; r < rows; r++) { const z = (depth - 1 - r * step) / ratio[0]; if (z >= t.low[0] - 1 && z <= t.high[0]) field[r * columns + c] = t.at(z, y, x); }
     }
     // The canal runs cheek to tongue relative to the arch, so it is projected from a deeper slab.
     if (anatomy.hasCanal) for (let o = -canalSlab; o <= canalSlab; o += 3) {
@@ -97,14 +94,17 @@ export async function panoramicOutlines(anatomy, frame, depth, slab, canalSlab, 
   }
   const result = { teeth: [], canal: anatomy.hasCanal ? outline(canal, columns, rows, EDGE, 0.5, 0.5, step) : null, rows: null, at: null };
   let low = depth, high = 0;
+  // A tooth that stands beside the arch isn't cut, but keeps its number.
+  const beside = ({ center: [, y, x] }) => frame.points.reduce((best, [a, b], i) => { const d = Math.hypot(a - x, b - y); return d < best[0] ? [d, i] : best; }, [Infinity, 0])[1];
   for (const { tooth } of teeth) {
-    const field = pick.get(tooth.id), path = field && outline(field, columns, rows, EDGE, 0.5, 0.5, step); if (!path) continue;
+    const field = pick.get(tooth.id), path = field && outline(field, columns, rows, EDGE, 0.5, 0.5, step);
+    if (!path) { result.teeth.push({ tooth, path, column: beside(tooth) }); continue; }
     let sum = 0, count = 0, top = rows, bottom = 0;
     for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) if (field[r * columns + c] >= EDGE) { sum += c; count++; top = Math.min(top, r); bottom = Math.max(bottom, r); }
     low = Math.min(low, top * step); high = Math.max(high, bottom * step);
     result.teeth.push({ tooth, path, field, column: sum / count * step, top: top * step, bottom: bottom * step });
   }
   if (high > low) result.rows = [low, high];
-  result.at = (u, v) => { const p = Math.round(v / step) * columns + Math.round(u / step); let best = null, value = EDGE; for (const t of result.teeth) if (t.field[p] > value) { value = t.field[p]; best = t.tooth; } return best; };
+  result.at = (u, v) => { const p = Math.round(v / step) * columns + Math.round(u / step); let best = null, value = EDGE; for (const t of result.teeth) if (t.field?.[p] > value) { value = t.field[p]; best = t.tooth; } return best; };
   return result;
 }

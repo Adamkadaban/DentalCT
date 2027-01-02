@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>DentalCT</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./app.css?v=20270101c">
+  <link rel="stylesheet" href="./app.css?v=20270101d">
 </head>
 <body>
   <header class="topbar">
@@ -108,7 +108,7 @@
         <div class="row"><button id="finder-action" class="primary" hidden></button><button id="finder-other" class="link" hidden></button><button id="finder-open" class="link" hidden>Open results…</button><button id="finder-cancel" class="link" hidden>Cancel</button></div>
       </section>
       <section id="chart-section" class="needs-teeth">
-        <div class="chart-ends" aria-hidden="true"><span>Patient’s right</span><span>Patient’s left</span></div>
+        <div class="chart-ends"><span aria-hidden="true">Patient’s right</span><span id="chart-key"></span><span aria-hidden="true">Patient’s left</span></div>
         <div id="chart" role="group" aria-label="Teeth found in this scan"></div>
       </section>
       <section id="tooth-card" class="needs-teeth">
@@ -137,6 +137,6 @@
       </footer>
     </aside>
   </main>
-  <script type="module" src="./app.js?v=20270101c"></script>
+  <script type="module" src="./app.js?v=20270101d"></script>
 </body>
 </html>

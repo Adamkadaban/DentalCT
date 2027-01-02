@@ -39,19 +39,3 @@ export function cheekSide(universal) {
   const angle = [8, 24, 45, 64, 74, 83, 88, 92][place - 1] * Math.PI / 180;
   return [(right ? -1 : 1) * Math.sin(angle), -Math.cos(angle)];
 }
-
-// Cheek-side silhouette of a tooth for the chart: largest field value along `outward` (x, y).
-export function silhouette(tooth, outward) {
-  const { data, shape: [Z, Y, X] } = tooth.field, l = Math.hypot(...outward) || 1, tangent = [-outward[1] / l, outward[0] / l];
-  const corners = [[0, 0], [X, 0], [0, Y], [X, Y]].map(([i, j]) => i * tangent[0] + j * tangent[1]), low = Math.floor(Math.min(...corners)), columns = Math.ceil(Math.max(...corners)) - low + 1, field = new Uint8Array(columns * Z);
-  for (let k = 0; k < Z; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) {
-    const v = data[(k * Y + j) * X + i]; if (!v) continue;
-    const c = Math.round(i * tangent[0] + j * tangent[1]) - low, p = (Z - 1 - k) * columns + c; if (v > field[p]) field[p] = v;
-  }
-  // Trim to the outline.
-  let c0 = columns, c1 = 0, r0 = Z, r1 = 0;
-  for (let r = 0; r < Z; r++) for (let c = 0; c < columns; c++) if (field[r * columns + c] > 127) { c0 = Math.min(c0, c); c1 = Math.max(c1, c); r0 = Math.min(r0, r); r1 = Math.max(r1, r); }
-  const w = c1 - c0 + 1, h = r1 - r0 + 1, trimmed = new Uint8Array(Math.max(0, w * h));
-  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) trimmed[r * w + c] = field[(r + r0) * columns + c + c0];
-  return { field: trimmed, columns: w, rows: h };
-}
