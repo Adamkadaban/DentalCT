@@ -8,8 +8,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>DentalCT X-ray</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../app.css?v=20270101c">
-  <link rel="stylesheet" href="./xray.css?v=20270101c">
+  <link rel="stylesheet" href="../app.css?v=20270101d">
+  <link rel="stylesheet" href="./xray.css?v=20270101d">
 </head>
 <body>
   <header class="topbar">
@@ -43,6 +43,7 @@
     <aside id="panel" aria-label="Findings">
       <p id="film-name"></p>
       <section id="working" hidden><h2 id="working-title">Reading the X-ray</h2><p id="working-text"></p><progress id="working-bar" max="1" aria-label="Progress"></progress><button id="retry" hidden>Try again</button></section>
+      <section id="ask" aria-live="polite" hidden><h2>Which kind of X-ray is this?</h2><p></p><div class="row"><button data-read-as="panoramic">Panoramic<small>Wide view of both jaws</small></button><button data-read-as="bitewing">Bitewing or periapical<small>Close-up of a few teeth</small></button></div></section>
       <section id="results">
         <h2 id="summary" aria-live="polite"></h2>
         <p id="summary-note"></p>
@@ -64,7 +65,7 @@
         <label class="check"><input id="invert" type="checkbox"> Invert</label>
         <label class="slide">Contrast <input id="contrast" type="range" min="0" max="100" value="50"></label>
       </section>
-      <section>
+      <section id="read-as">
         <h3>Read as</h3>
         <div class="segmented" role="group" aria-label="Kind of X-ray"><button data-kind="bitewing" aria-pressed="true">Bitewing or periapical</button><button data-kind="panoramic" aria-pressed="false">Panoramic</button></div>
       </section>
@@ -73,6 +74,6 @@
       </footer>
     </aside>
   </main>
-  <script type="module" src="./xray.js?v=20270101c"></script>
+  <script type="module" src="./xray.js?v=20270101d"></script>
 </body>
 </html>

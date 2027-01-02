@@ -133,12 +133,14 @@ def ensemble(models, image, factor=1.0):
 
 @torch.no_grad()
 def page_maps(model, image, factor, panoramic, step=SIZE * 3 // 4):
-    """What web/xray/worker.js computes: overlapping tiles over the band that holds the teeth. factor: for the
-    whole picture; a panoramic's empty margins don't count, so its teeth are read larger if it has any."""
+    """What web/xray/worker.js computes: overlapping tiles over the part inside the margins, of a panoramic only
+    over the band that holds the teeth. factor: for the whole picture. A whole panoramic's margins don't count, so
+    its teeth are read larger if it has any; a small film that is within 15% of a whole one is read as one."""
     height, width = image.shape
-    left, top, right, bottom = D.content(image) if panoramic else (0, 0, width, height)
-    factor *= width / (right - left)
-    x0, y0, x1, y1 = [round(top + f * (bottom - top) if i % 2 else left + f * (right - left)) for i, f in enumerate((0.152, 0.22, 0.848, 0.88))] if panoramic else (0, 0, width, height)
+    left, top, right, bottom = D.content(image)
+    usual = D.WIDTH / max(right - left, bottom - top)
+    factor = factor * width / (right - left) if panoramic else usual if abs(np.log2(factor / usual)) < 0.2 else factor
+    x0, y0, x1, y1 = [round(top + f * (bottom - top) if i % 2 else left + f * (right - left)) for i, f in enumerate((0.152, 0.22, 0.848, 0.88))] if panoramic else (left, top, right, bottom)
     part = np.ascontiguousarray(image[y0:y1, x0:x1])
     big = cv2.resize(part, (round((x1 - x0) * factor), round((y1 - y0) * factor)), interpolation=cv2.INTER_LINEAR if factor > 1 else cv2.INTER_AREA)
     h, w = big.shape
@@ -288,11 +290,12 @@ PAGE = {  # the sets that are scored on the page, and what is labelled in them
 
 
 def page_files(root, folder):
-    """A list of films per set, for score_page.cjs."""
+    """A list of films per set and which kind they are, for score_page.cjs."""
     Path(folder).mkdir(parents=True, exist_ok=True)
     for name, films in PAGE.items():
-        paths = [str(Path(root).resolve() / "acta/1_Bitewings" / s["name"]) if name == "acta" else str(Path(s["image"].args[0]).resolve()) for s in films(root)]
-        (Path(folder) / (name + ".txt")).write_text("\n".join(paths) + "\n")
+        films = list(films(root))
+        paths = [str(Path(root).resolve() / "acta/1_Bitewings" / s["name"]) if name == "acta" else str(Path(s["image"].args[0]).resolve()) for s in films]
+        (Path(folder) / (name + ".txt")).write_text("".join(f"{p}\t{'panoramic' if s['panoramic'] else 'small'}\n" for p, s in zip(paths, films)))
         print(name, len(paths))
 
 

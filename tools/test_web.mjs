@@ -7,9 +7,9 @@ import { buildAnatomy, dropStrays, joinCrowns, cleanTooth, joinCanal, packLabels
 import { sectionOutlines, planeSection, obliqueSection } from "../web/sections.mjs";
 import { toothLength, canalGap, cheekSide } from "../web/measure.mjs";
 import { planNetwork, readOnnx } from "../web/unet-gpu.mjs";
-import { decodeTiff, normalise, readingPlan, content, halfFloats, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
+import { decodeTiff, normalise, readingPlan, isPanoramic, sizeFrom, fits, content, preshrink, onTeeth, settle, absorb, atRoots, regions } from "../web/xray/image.mjs";
 import { shapeOf, contours, area } from "../web/xray/shape.mjs";
-import { VIEW, findTeeth, numbersAt, spell, withRoots } from "../web/xray/numbers.mjs";
+import { VIEW, overview, together, findTeeth, numbersAt, spell, withRoots } from "../web/xray/numbers.mjs";
 import { encodeResults, decodeResults, looksLikeResults } from "../web/results-file.mjs";
 import { pointToIndices, archFrame, planeCrossings, panoramicTrace, archFromTeeth } from "../web/slice-math.mjs";
 
@@ -298,7 +298,7 @@ test("a panoramic's empty margins are left out, and a film without them is read 
   put(50, 20, 350, 180); for (let y = 95; y < 101; y++) image[y * w + 20] = 255; // the margin has a letter
   assert.deepEqual(content(image, w, h), [50, 20, 350, 180]);
   const plan = readingPlan(w, h, true, 1, [50, 20, 350, 180]); assert.equal(plan.factor, 3480 / 300); assert.deepEqual(plan.area, [96, 55, 304, 161]);
-  assert.equal(readingPlan(w, h, true, 0.8, [50, 20, 350, 180]).factor, 3480 / 300, "with margins it is taken for a whole one"); assert.equal(readingPlan(w, h, true, 0.5, [50, 20, 350, 180]).factor, 3480 * 0.5 / 300, "unless it clearly isn't");
+  assert.equal(readingPlan(w, h, true, 0.5, [50, 20, 350, 180]).factor, 3480 * 0.5 / 300); assert.deepEqual(readingPlan(w, h, false, 1, [50, 20, 350, 180]), { panoramic: false, films: 1, factor: 1400 / 300, area: [50, 20, 350, 180] });
   put(0, 0, w, h); assert.deepEqual(content(image, w, h), [0, 0, w, h]); assert.deepEqual(content(new Uint8Array(w * h), w, h), [0, 0, w, h], "an empty picture");
 });
 
@@ -325,8 +325,24 @@ test("findings on a panoramic get the number of their tooth, or of the gap they 
   assert.deepEqual(numbersAt([[10, 10]], { map: seen.map, teeth: new Map() }), []);
 });
 
-test("16-bit weights are read right", () => {
-  assert.deepEqual([...halfFloats(Uint16Array.of(0x3c00, 0xc000, 0x3555, 0x7bff, 0x0001, 0).buffer)], [1, -2, 1365 / 4096, 65504, 2 ** -24, 0].map(Math.fround));
+test("the two looks at a panoramic become one picture of its teeth", () => {
+  // Each look gives the chance of every number at a quarter of the resolution. They share their middle third.
+  const side = VIEW.height / 4, looks = [0, 1].map(() => new Float32Array(33 * side * side)), put = (c, x0, x1, chance = 1) => { for (const [n, look] of looks.entries()) for (let y = 20; y < 40; y++) for (let x = x0 - n * 64; x < x1 - n * 64; x++) if (x >= 0 && x < side) look[(c * side + y) * side + x] = chance; };
+  put(5, 10, 20); put(1, 90, 100); put(9, 100, 110); put(13, 170, 180); put(20, 130, 140, 0.4);
+  const best = together(looks), at = (x, y) => best[(y * 4 + 2) * VIEW.width + x * 4 + 2];
+  assert.deepEqual([[15, 30], [95, 30], [105, 30], [175, 30], [135, 30], [15, 60]].map((p) => at(...p)), [5, 1, 9, 13, 0, 0], "the last two: unsure, and no tooth");
+  const { looks: tiles, toView, toPicture } = overview({ image: new Uint8Array(3480 * 200).fill(255), width: 3480, height: 200, factor: 1, area: [529, 0, 2951, 200] }, { mean: 0, std: 1 });
+  assert.deepEqual(tiles.map((t) => t.length), [512 * 512, 512 * 512]); assert.ok(Math.abs(tiles[0][256 * 512 + 300] - 1) < 1e-6 && tiles[0][10 * 512 + 300] === 0, "black above and below the picture");
+  assert.deepEqual(toPicture(...toView(600, 50)).map(Math.round), [600, 50]); assert.ok(Math.abs(toView(529, 100)[0]) < 1 && Math.abs(toView(2951, 100)[0] - VIEW.width) < 1, "the view is as wide as the teeth");
+});
+
+test("the kind of X-ray comes from its shape inside the margins", () => {
+  for (const [w, h, wide] of [[2944, 1488, true], [2384, 1536, true], [800, 400, true], [1400, 1050, false], [1050, 1400, false], [692, 440, false], [1000, 800, false]]) assert.equal(isPanoramic([30, 20, 30 + w, 20 + h]), wide, `${w} x ${h}`);
+  assert.deepEqual([fits(true, 1), fits(true, 0.16), fits(false, 0.4), fits(false, 2.5)], [true, false, true, false], "a bitewing read as a panoramic, and a part of a panoramic read as a small film");
+});
+
+test("the size of the teeth comes from the places where the network is sure", () => {
+  assert.equal(sizeFrom([[-1, -3], [-1, -3]]), 0.5); assert.ok(Math.abs(sizeFrom([[-1, -3], [2, 1]]) - 0.5) < 0.01, "an unsure place hardly counts");
 });
 
 test("X-rays are brought to the scale and contrast the model learned", () => {
@@ -335,7 +351,7 @@ test("X-rays are brought to the scale and contrast the model learned", () => {
   // A close-up shows larger teeth, so it is enlarged less. A guess close to a whole film counts as one.
   assert.equal(readingPlan(512, 400, false, 0.5).factor, 700 / 512); assert.equal(readingPlan(846, 662, false, 1.1).factor, 1400 / 846); assert.equal(readingPlan(500, 500, false, 0.01).factor, 280 / 500);
   // Part of a panoramic has no band to look for.
-  assert.deepEqual(readingPlan(1000, 800, true, 0.4), { panoramic: true, factor: 3480 * 0.4 / 1000, area: [0, 0, 1000, 800] });
+  assert.deepEqual(readingPlan(1000, 800, true, 0.4), { panoramic: true, films: 0.4, factor: 3480 * 0.4 / 1000, area: [0, 0, 1000, 800] });
   const checks = Uint8Array.from({ length: 64 }, (_, p) => ((p % 8) + (p >> 3)) % 2 ? 200 : 0), small = preshrink(checks, 8, 8, 0.25);
   assert.deepEqual([small.width, small.height, small.scale], [2, 2, 4]); assert.ok(small.image.every((v) => v === 100), "fine noise averages out"); assert.equal(preshrink(checks, 8, 8, 0.8).image, checks);
   const image = Float32Array.from({ length: 1000 }, (_, i) => i < 200 ? 0 : 1000 + i); // black surround, then a ramp

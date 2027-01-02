@@ -19,9 +19,9 @@ The teeth were tested, not trained, on ten scans of *STS-Tooth*, Wang et al., do
 
 ## X-ray models
 
-**`../xray/small.onnx`** (bitewings and periapicals), **`../xray/panoramic.onnx`**, **`../xray/numbers.onnx`** (which tooth is
-which on a panoramic) and **`../xray/kind.bin`** (which kind of X-ray a picture is, and how large the teeth are in it) were
-trained for this project with `tools/xray/`. They are licensed
+**`../xray/small.onnx`** (bitewings and periapicals) and **`../xray/panoramic.onnx`** were trained for this project with
+`tools/xray/`. Each X-ray is read by one of them, which also tells how large the teeth are and, on panoramics, which tooth
+is which. They are licensed
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): share and adapt them with credit, but not commercially.
 They learned from:
 
@@ -37,26 +37,28 @@ They learned from:
 - *PanoraDent*, Kohinoor et al., doi:10.17632/2w8ppb94s4. CC BY 4.0. Cavities, root tips, impacted teeth and leftover
   roots, on panoramics.
 - *Multi-clinic dental panoramic radiograph dataset with expert labels for six conditions*, Feroz et al.,
-  doi:10.17632/24wytrvtcz.1. CC0. Cavities, crowns, root canal fillings and leftover roots, on panoramics. Not used for
-  `small.onnx`.
+  doi:10.17632/24wytrvtcz.1. CC0. Cavities, crowns, root canal fillings and leftover roots, on panoramics. In
+  `small.onnx` only for the size of teeth.
 - The labels of *OralHybridNet*, Khurshid et al., doi:10.17632/t6v3thrkrc.2, CC BY 4.0, for fillings, crowns, bridges, root
-  canal fillings and implants on the panoramics of four older sets. Not used for `small.onnx`. The sets are:
+  canal fillings and implants on the panoramics of four older sets. In `small.onnx` only for the size of teeth. The sets are:
   - *Panoramic radiography database*, López et al., doi:10.5281/zenodo.4457648. CC BY 4.0.
   - *Panoramic Dental X-rays With Segmented Mandibles*, Abdi, doi:10.17632/hxt48yk462.2. CC BY-NC 3.0.
   - *Panoramic Dental Xray Dataset*, Brahmi et al., doi:10.17632/73n3kz2k4k.3. CC BY 4.0.
-  - *Children's Dental Panoramic Radiographs Dataset*, Zhang et al., doi:10.6084/m9.figshare.21621705. CC0.
+  - *DC1000*, Wang et al., doi:10.1016/j.neucom.2023.03.069, https://github.com/Zzz512/MLUA. Used with the author's
+    permission.
 - *Annotated Dental Panoramic Radiograph Dataset*, Erdemir Aytekin et al., doi:10.6084/m9.figshare.32846093. CC BY 4.0.
   Fillings, crowns, root canal fillings, implants and impacted teeth, on panoramics.
 - *MD-OPG*, Zanjan University of Medical Sciences and Institute for Advanced Studies in Basic Sciences,
   doi:10.5281/zenodo.17786082. CC BY 4.0. Cavities, on children's panoramics.
 - *STS-Tooth*, Wang et al., doi:10.5281/zenodo.10597292. CC BY 4.0. Tooth outlines, on panoramics.
 - *Teeth Segmentation Dataset*, Humans in the Loop, https://humansintheloop.org/resources/datasets/teeth-segmentation-dataset/.
-  CC0. The outline and number of every tooth on the panoramics of López et al. above. For `numbers.onnx`.
+  CC0. The outline and number of every tooth on the panoramics of López et al. above. For the tooth numbers.
 - Panoramics without any marks, which an earlier model marked: *BRAR-anchored multimodal dataset*, Xia et al.,
   doi:10.6084/m9.figshare.30155974, *dental_clinical_dataset*, Zhang et al., doi:10.6084/m9.figshare.32219928, and
   *Molar48-OPG*, Abduljabber and Shakir, doi:10.5281/zenodo.25117425. All CC BY 4.0.
 - *DentIRO: Single-Tooth Intraoral Radiograph Dataset*, Shoib et al., doi:10.6084/m9.figshare.32086377. CC BY 4.0. Pictures
-  of single teeth, collected at Dhaka Dental Care, Dhaka, and Ma Dental Care, Cumilla, Bangladesh. Only used for `kind.bin`.
+  of single teeth, collected at Dhaka Dental Care, Dhaka, and Ma Dental Care, Cumilla, Bangladesh. Only used for the size
+  of teeth.
 - *DenPAR: Annotated Intra-Oral Periapical Radiographs*, Rasnayaka et al., doi:10.5281/zenodo.16645076. CC BY 4.0.
   Tooth outlines.
 

@@ -1,17 +1,21 @@
-"""Train the network that tells which tooth is which on a panoramic: web/xray/numbers.onnx.
+"""Train one more output of the panoramic model: which tooth is which.
 
-It sees the whole picture at once, at low resolution, because a tooth's number depends on its neighbours and
-on its side of the mouth. It learns from 598 panoramics on which every tooth is outlined and numbered. A first
-network then numbers the other training panoramics wherever it is sure, and a second one learns from both.
+A tooth's number depends on its neighbours and on its side of the mouth, so for this the model first sees the
+whole jaw in two looks, at a third of the size at which it looks for findings. The model itself stays as it is: a
+light decoder learns on its encoder's features. It learns from 598 panoramics on which every tooth is outlined and
+numbered. A first decoder then numbers the other training panoramics wherever it is sure, and a second one learns
+from both: first on whole jaws, then on the looks. (For the released one, an earlier network that was trained this
+way did the numbering.)
 
-python tools/xray/number.py train  --data <folder> --out first.pt
-python tools/xray/number.py guess  --data <folder> --model first.pt --guessed <folder>
-python tools/xray/number.py train  --data <folder> --init first.pt --guessed <folder> --steps 8000 --out second.pt
-python tools/xray/number.py export --model second.pt --out web/xray/numbers.onnx
+python tools/xray/number.py train --data <folder> --model panoramic.pt --out first.pt
+python tools/xray/number.py guess --data <folder> --model panoramic.pt --numbers first.pt --guessed <folder>
+python tools/xray/number.py train --data <folder> --model panoramic.pt --guessed <folder> --steps 8000 --whole --out whole.pt
+python tools/xray/number.py train --data <folder> --model panoramic.pt --guessed <folder> --steps 3000 --lr 4e-4 --numbers whole.pt --out numbers.pt
+
+export.py adds the decoder to the model.
 """
 
 import argparse
-import hashlib
 import math
 import random
 import sys
@@ -24,21 +28,62 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, str(Path(__file__).parent.parent))
 import data as D  # noqa: E402
-from train import MEAN, STD, rest  # noqa: E402
+from train import MEAN, STD, build, rest  # noqa: E402
 
-ENCODER, WIDTH, HEIGHT = "tu-tf_efficientnetv2_b0.in1k", 768, 384
+WIDTH, HEIGHT = 768, 384  # of a whole jaw, and of the guessed films
+VIEW = (768, 512)  # the page's view: two looks of 512 x 512 that share their middle third
 AREA = (0.152, 0.22, 0.848, 0.88)  # what the page reads of a panoramic, as in image.mjs
 WIDE = 1.18  # guessed films are kept with this much room around that, to be shifted and turned
 MIRROR = [0] + [1 + D.FDI.index({1: 2, 2: 1, 3: 4, 4: 3}[f // 10] * 10 + f % 10) for f in D.FDI]
 UNSURE = 255
 
 
-def build(pretrained=True):
-    import segmentation_models_pytorch as smp
+class Mix(torch.nn.Module):
+    """A wide depthwise convolution and a small network at every place, so that distant teeth see each other."""
 
-    return smp.Unet(ENCODER, encoder_weights="imagenet" if pretrained else None, in_channels=3, classes=1 + len(D.FDI), decoder_channels=(192, 96, 64, 48, 32))
+    def __init__(self, n, spread=1, grow=3):
+        super().__init__()
+        self.wide = torch.nn.Conv2d(n, n, 7, padding=3 * spread, dilation=spread, groups=n, bias=False)
+        self.norm = torch.nn.BatchNorm2d(n)
+        self.a = torch.nn.Conv2d(n, grow * n, 1)
+        self.b = torch.nn.Conv2d(grow * n, n, 1)
+
+    def forward(self, x):
+        return x + self.b(F.relu(self.a(self.norm(self.wide(x)))))
+
+
+class Numbers(torch.nn.Module):
+    """From the encoder's features at 1/4 to 1/32 of the resolution to the class of every place, at 1/4."""
+
+    def __init__(self, channels=(48, 64, 160, 256), widths=(96, 128, 192, 256), spreads=((1, 1), (1, 2), (1, 2, 3), (1, 2))):
+        super().__init__()
+        self.side = torch.nn.ModuleList(torch.nn.Sequential(torch.nn.Conv2d(a, b, 1, bias=False), torch.nn.BatchNorm2d(b)) for a, b in zip(channels, widths))
+        self.down = torch.nn.ModuleList(torch.nn.Conv2d(b, a, 1) for a, b in zip(widths, widths[1:]))
+        self.mix = torch.nn.ModuleList(torch.nn.Sequential(*(Mix(n, s) for s in row)) for n, row in zip(widths, spreads))
+        self.last = torch.nn.Sequential(torch.nn.BatchNorm2d(widths[0]), torch.nn.ReLU(), torch.nn.Conv2d(widths[0], 1 + len(D.FDI), 1))
+
+    def forward(self, features):
+        x = None
+        for k in (3, 2, 1, 0):
+            y = self.side[k](features[k])
+            x = self.mix[k](y if x is None else y + F.interpolate(self.down[k](x), scale_factor=2, mode="bilinear", align_corners=False))
+        return self.last(x)
+
+
+def half(state):
+    return {k: v.half() if v.is_floating_point() else v for k, v in state.items()}
+
+
+def whole(state):
+    return {k: v.float() if v.is_floating_point() else v for k, v in state.items()}
+
+
+def encoder_of(path):
+    state = whole(torch.load(path, map_location="cpu"))
+    net = build(pretrained=False, classes=len(state["segmentation_head.0.bias"]))
+    net.load_state_dict(state)
+    return net.encoder.cuda().eval().requires_grad_(False)
 
 
 def shaken(scale, width, height, rng):
@@ -46,8 +91,6 @@ def shaken(scale, width, height, rng):
     near, turn = scale * math.exp(rng.gauss(0, 0.11)), math.radians(rng.gauss(0, 3.5))
     sx, sy = near * math.exp(rng.gauss(0, 0.05)), near * math.exp(rng.gauss(0, 0.05))
     return (sx * math.cos(turn), -sy * math.sin(turn), sx * math.sin(turn), sy * math.cos(turn)), (rng.gauss(0, 0.035) * width, rng.gauss(0, 0.04) * height)
-
-
 def move(width, height, rng=None, area=AREA, size=(WIDTH, HEIGHT)):
     """The matrix from a panoramic to the network's view of it. With rng, shaken."""
     scale = WIDTH / (width * (AREA[2] - AREA[0])) if area == AREA else WIDTH / (width / WIDE)
@@ -88,24 +131,25 @@ def pulled(x, y, c, rng):
 
 
 class Views(torch.utils.data.Dataset):
-    """films: [(picture, numbers)] as arrays on disk. guessed: pictures from guess(), for half of the views."""
+    """films: [(picture, numbers)] as arrays on disk. guessed: pictures from guess(), for half of the views.
+    size: VIEW for the looks, of which it gives one or the other, or (WIDTH, HEIGHT) for whole jaws."""
 
-    def __init__(self, films, guessed, length):
-        self.films, self.guessed, self.length = films, guessed, length
+    def __init__(self, films, guessed, length, size=VIEW):
+        self.films, self.guessed, self.length, self.size = films, guessed, length, size
 
     def __len__(self):
         return self.length
 
     def __getitem__(self, _):
-        rng = random.Random(torch.randint(1 << 40, (1,)).item())
+        rng, (width, height) = random.Random(torch.randint(1 << 40, (1,)).item()), self.size
         if self.guessed and rng.random() < 0.5:
             f = rng.choice(self.guessed)
             image, label = cv2.imread(f, cv2.IMREAD_GRAYSCALE), cv2.imread(f[:-4] + ".png", cv2.IMREAD_GRAYSCALE)
-            M = move(image.shape[1], image.shape[0], rng, (0, 0, 1, 1))
+            M = move(image.shape[1], image.shape[0], rng, (0, 0, 1, 1), self.size)
         else:
             image, label = (np.asarray(np.load(f, mmap_mode="r")) for f in rng.choice(self.films))
-            M = move(image.shape[1], image.shape[0], rng)
-        x, y = view(image, M).astype(np.float32) / 255, view(label, M, nearest=True)
+            M = move(image.shape[1], image.shape[0], rng, size=self.size)
+        x, y = view(image, M, self.size).astype(np.float32) / 255, view(label, M, self.size, nearest=True)
         for change, often, how_many in ((broken, 0.4, (1, 1, 2, 4)), (pulled, 0.35, (1, 1, 2, 3, 6))):
             if rng.random() < often:
                 teeth = [c for c in np.unique(y) if 0 < c < UNSURE]
@@ -119,50 +163,49 @@ class Views(torch.utils.data.Dataset):
         if rng.random() < 0.4:
             x = x + noise(rng, x.shape, rng.uniform(0.01, 0.05))
         if rng.random() < 0.3:  # a screenshot of a part, which the page puts in the middle
-            w, h = int(rng.uniform(0.45, 0.95) * WIDTH), int(rng.uniform(0.6, 1) * HEIGHT)
-            left, top, a, b = rng.randint(0, WIDTH - w), rng.randint(0, HEIGHT - h), (WIDTH - w) // 2, (HEIGHT - h) // 2
+            w, h = int(rng.uniform(0.45, 0.95) * width), int(rng.uniform(0.6, 1) * height)
+            left, top, a, b = rng.randint(0, width - w), rng.randint(0, height - h), (width - w) // 2, (height - h) // 2
             part = [m[top : top + h, left : left + w].copy() for m in (x, y)]
             x, y = np.zeros_like(x), np.zeros_like(y)
             x[b : b + h, a : a + w], y[b : b + h, a : a + w] = part
+        if self.size == VIEW:
+            left = rng.choice((0, width - height))
+            x, y = x[:, left : left + height], y[:, left : left + height]
         return torch.from_numpy((np.clip(x, 0, 1).astype(np.float32) - MEAN) / STD)[None], torch.from_numpy(y.astype(np.int64))
 
 
-class Reader(torch.nn.Module):
-    """What the page runs: the picture and its mirror image, and from both the tooth at every place, or 0
-    where there is none or it isn't sure."""
-
-    def __init__(self, net, least=0.5):
-        super().__init__()
-        self.net, self.least = net, least
-        self.register_buffer("mirror", torch.tensor(MIRROR))
-
-    def forward(self, x):
-        x = x.repeat(1, 3, 1, 1)
-        chance = self.net(torch.cat([x, x.flip(3)])).softmax(1)
-        chance, best = ((chance[0] + chance[1].flip(2)[self.mirror]) / 2).max(0)
-        return best.float() * (chance > self.least).float()
+def chances(decoder, features, mirrored):
+    """The chance of every class at every place, averaged over a picture and its mirror image."""
+    straight, flipped = decoder(features).float().softmax(1), decoder(mirrored).float().softmax(1)
+    return (straight + flipped.flip(3)[:, torch.tensor(MIRROR, device=flipped.device)]) / 2
 
 
-def read(net, image, least=0.5):
-    """(the tooth at every place of the view, how the picture was moved there)"""
+@torch.no_grad()
+def read(encoder, decoder, image, least=0.5):
+    """(the tooth at every place of the view or 0, how the picture was moved there), as the page does it."""
     height, width = image.shape
     left, top, right, bottom = D.content(image)
-    M = move(right - left, bottom - top)
+    M = move(right - left, bottom - top, size=VIEW)
     M[:, 2] -= M[:, :2] @ (left, top)
     step = max(1, int(1 / (M[0, 0] * 1.5)))
     small = cv2.resize(image, (width // step, height // step), interpolation=cv2.INTER_AREA) if step > 1 else image
-    x = (view(small, M @ np.diag([step, step, 1.0])).astype(np.float32) / 255 - MEAN) / STD
-    with torch.no_grad(), torch.autocast("cuda", torch.bfloat16):
-        return Reader(net, least).cuda()(torch.from_numpy(x)[None, None].cuda()).cpu().numpy().astype(int), M
+    x = torch.from_numpy((view(small, M @ np.diag([step, step, 1.0]), VIEW).astype(np.float32) / 255 - MEAN) / STD).cuda()
+    x = torch.stack([x[:, :512], x[:, 256:]])[:, None].expand(-1, 3, -1, -1)
+    with torch.autocast("cuda", torch.bfloat16):
+        looks = chances(decoder, encoder(x)[-4:], encoder(x.flip(3))[-4:])
+    ramp = ((torch.arange(192, device="cuda") - 63.5) / 64).clamp(0, 1)  # from one look to the other across what they share
+    both = F.pad(looks[0], (0, 64)) * (1 - ramp) + F.pad(looks[1], (64, 0)) * ramp
+    chance, best = F.interpolate(both[None], scale_factor=4, mode="bilinear", align_corners=False)[0].max(0)
+    return (best * (chance > least)).cpu().numpy(), M
 
 
-def check(net, root):
+def check(encoder, decoder, root):
     """How many teeth on the held-out films get their own number."""
-    net.eval()
+    decoder.eval()
     right = beside = total = 0
     for f, g in D.asuncion(root, "val"):
-        seen, M = read(net, np.array(np.load(f)))
-        label = view(np.asarray(np.load(g)), M, nearest=True)
+        seen, M = read(encoder, decoder, np.array(np.load(f)))
+        label = view(np.asarray(np.load(g)), M, VIEW, nearest=True)
         for c in np.unique(label):
             spot = seen[label == c]
             if c and len(spot) > 60:
@@ -177,20 +220,22 @@ def check(net, root):
 def train(args):
     torch.manual_seed(0)
     torch.set_float32_matmul_precision("high")
-    net = build().cuda().to(memory_format=torch.channels_last)
-    if args.init:
-        net.load_state_dict(torch.load(args.init, map_location="cuda"))
+    encoder, net = encoder_of(args.model), Numbers().cuda()
+    if args.numbers:
+        net.load_state_dict(whole(torch.load(args.numbers, map_location="cuda")))
     average = torch.optim.swa_utils.AveragedModel(net, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998), use_buffers=True)
     guessed = [str(f) for f in sorted(Path(args.guessed).glob("*.jpg"))] if args.guessed else []
     films = list(D.asuncion(args.data))
     print(len(films), "numbered films and", len(guessed), "guessed", flush=True)
     optimiser = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.03)
     plan = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.1)
-    for step, (x, y) in enumerate(torch.utils.data.DataLoader(Views(films, guessed, args.steps * args.batch), args.batch, num_workers=5, pin_memory=True), 1):
+    for step, (x, y) in enumerate(torch.utils.data.DataLoader(Views(films, guessed, args.steps * args.batch, (WIDTH, HEIGHT) if args.whole else VIEW), args.batch, num_workers=5, pin_memory=True), 1):
         began = time.monotonic()
-        x, y = x.cuda(non_blocking=True).expand(-1, 3, -1, -1).contiguous(memory_format=torch.channels_last), y.cuda(non_blocking=True)
+        x, y = x.cuda(non_blocking=True).expand(-1, 3, -1, -1), y.cuda(non_blocking=True)
         with torch.autocast("cuda", torch.bfloat16):
-            out = net(x)
+            with torch.no_grad():
+                features = encoder(x)[-4:]
+            out = F.interpolate(net(features), scale_factor=4, mode="bilinear", align_corners=False)
         out, known = out.float(), y != UNSURE
         p = out.softmax(1)[:, 1:] * known[:, None]
         t = F.one_hot(torch.where(known, y, 0), out.shape[1]).permute(0, 3, 1, 2)[:, 1:].float()
@@ -205,16 +250,16 @@ def train(args):
         average.update_parameters(net)
         if step % 1000 == 0 or step == args.steps:
             print(f"step {step} loss {loss.item():.3f}", flush=True)
-            check(average.module, args.data)
+            check(encoder, average.module, args.data)
             net.train()
-            torch.save({k: v.half() if v.is_floating_point() else v for k, v in average.module.state_dict().items()}, args.out)
+            torch.save(half(average.module.state_dict()), args.out)
         rest(began, args.duty)
 
 
 def guess(args):
     """Numbers the training panoramics that nobody numbered."""
-    net, folder = build(False).cuda().eval(), Path(args.guessed)
-    net.load_state_dict(torch.load(args.model, map_location="cuda"))
+    encoder, net, folder = encoder_of(args.model), Numbers().cuda().eval(), Path(args.guessed)
+    net.load_state_dict(whole(torch.load(args.numbers, map_location="cuda")))
     folder.mkdir(parents=True, exist_ok=True)
     large, shared = 1.35, D.shared(args.data)
     size = tuple(round(v * WIDE * large) for v in (WIDTH, HEIGHT))
@@ -224,44 +269,30 @@ def guess(args):
             if out.exists() or s["name"] in shared:
                 continue
             image = np.asarray(s["image"]())
-            seen, M = read(net, image, 0.7)
-            seen, sure = np.where(seen == 0, UNSURE, seen), read(net, image, 0)[0]
+            seen, M = read(encoder, net, image, 0.7)
+            seen, sure = np.where(seen == 0, UNSURE, seen), read(encoder, net, image, 0)[0]
             seen = np.where((seen == UNSURE) & (sure == 0), 0, seen).astype(np.uint8)
-            to_wide = np.array([[large, 0, size[0] / 2 - WIDTH / 2 * large], [0, large, size[1] / 2 - HEIGHT / 2 * large], [0, 0, 1]])
+            to_wide = np.array([[large, 0, size[0] / 2 - VIEW[0] / 2 * large], [0, large, size[1] / 2 - VIEW[1] / 2 * large], [0, 0, 1]])
             cv2.imwrite(str(out.with_suffix(".jpg")), view(image, (to_wide @ np.vstack([M, [0, 0, 1]]))[:2], size), [cv2.IMWRITE_JPEG_QUALITY, 92])
             cv2.imwrite(str(out), cv2.warpAffine(seen, to_wide[:2], size, flags=cv2.INTER_NEAREST, borderValue=UNSURE))
 
 
-def export(args):
-    import onnx
-    import onnxruntime
-    from export_onnx import half_weights
-
-    net = build(False)
-    net.load_state_dict(torch.load(args.model, map_location="cpu"))
-    reader, x = Reader(net.float()).eval(), torch.randn(1, 1, HEIGHT, WIDTH)
-    torch.onnx.export(reader, x, args.out, input_names=["image"], output_names=["numbers"], opset_version=17, dynamo=False)
-    onnx.save(half_weights(onnx.load(args.out)), args.out)
-    with torch.no_grad():
-        same = (onnxruntime.InferenceSession(args.out).run(None, {"image": x.numpy()})[0] == reader(x).numpy()).mean()
-    print(f"like PyTorch at {same:.2%} of the places; bytes: {Path(args.out).stat().st_size}, sha256: {hashlib.sha256(Path(args.out).read_bytes()).hexdigest()}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("train", "guess", "export"))
-    parser.add_argument("--data", help="see data.py")
-    parser.add_argument("--model")
+    parser.add_argument("what", choices=("train", "guess"))
+    parser.add_argument("--data", required=True, help="see data.py")
+    parser.add_argument("--model", required=True, help="the finished panoramic model")
+    parser.add_argument("--numbers", help="the decoder that guesses, or to go on from")
+    parser.add_argument("--whole", action="store_true", help="learn from whole jaws, an easier start than the looks")
     parser.add_argument("--out")
-    parser.add_argument("--init", help="go on from this model")
-    parser.add_argument("--guessed", help="folder of the films that a model numbered")
+    parser.add_argument("--guessed", help="folder of the films that a decoder numbered")
     parser.add_argument("--steps", type=int, default=6000)
     parser.add_argument("--batch", type=int, default=8)
-    parser.add_argument("--lr", type=float, default=6e-4)
-    parser.add_argument("--duty", default="1", help="share of the time the GPU may be busy, or a file that holds it and may change")
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--duty", default="1", help="as in train.py")
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    {"train": train, "guess": guess, "export": export}[args.what](args)
+    {"train": train, "guess": guess}[args.what](args)
 
 
 if __name__ == "__main__":

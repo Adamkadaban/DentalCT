@@ -1,9 +1,9 @@
-import { View2D, outline } from "../view2d.mjs?v=20270101c";
-import { decodeTiff, decodeBitmap, normalise, preshrink, readingPlan, content, cut, lookAt, halfFloats } from "./image.mjs?v=20270101c";
-import { MODEL } from "./model.mjs?v=20270101c";
-import { isDicom, kindOf, readXray } from "../formats.mjs?v=20270101c";
-import { TOOTH_INFO } from "../autoseg.mjs?v=20270101c";
-import { spell } from "./numbers.mjs?v=20270101c";
+import { View2D, outline } from "../view2d.mjs?v=20270101d";
+import { decodeTiff, decodeBitmap, normalise, preshrink, content, isPanoramic } from "./image.mjs?v=20270101d";
+import { MODEL } from "./model.mjs?v=20270101d";
+import { isDicom, kindOf, readXray } from "../formats.mjs?v=20270101d";
+import { TOOTH_INFO } from "../autoseg.mjs?v=20270101d";
+import { spell } from "./numbers.mjs?v=20270101d";
 
 const $ = (selector) => document.querySelector(selector), TEETH = "rgba(233,237,240,.55)", KINDS = MODEL.kinds, check = (kind) => !!(KINDS[kind].range || KINDS[kind].check), CHECK = Object.keys(KINDS).filter(check), WORK = Object.keys(KINDS).filter((k) => !check(k));
 const S = { films: [], current: null, picked: null, hovered: null, worker: null, queue: Promise.resolve(), level: 0.5, width: 1, clean: false };
@@ -140,7 +140,11 @@ function row(film, { name, marks }) {
 }
 function render() {
   const film = S.current; if (!film) return;
-  const all = passing(film), list = entries(film, all.filter((f) => toCheck(f) && $(`#show-${f.kind}`).checked)), done = !!film.found; $("#working").hidden = done; $("#results").hidden = $("#layers").hidden = !done; $("#info").textContent = $("#film-name").textContent = film.name;
+  const all = passing(film), list = entries(film, all.filter((f) => toCheck(f) && $(`#show-${f.kind}`).checked)), done = !!film.found; $("#ask").hidden = !film.ask; $("#read-as").hidden = !!film.ask; $("#hide").hidden = !done; for (const id of ["#show-teeth", "#show-numbers"]) $(id).closest("label").hidden = !done; $("#working").hidden = done || !!film.ask; $("#results").hidden = $("#layers").hidden = !done; $("#info").textContent = $("#film-name").textContent = film.name;
+  if (film.ask) { // the other kind is the likelier answer
+    $("#ask p").textContent = film.plan.panoramic ? "It’s shaped like a panoramic, but the teeth are as large as on a bitewing." : "It’s shaped like a bitewing or periapical, but the teeth are as small as on a panoramic.";
+    for (const b of document.querySelectorAll("[data-read-as]")) b.classList.toggle("primary", (b.dataset.readAs === "panoramic") !== film.plan.panoramic);
+  }
   if (done) {
     if (S.picked && !all.includes(S.picked)) S.picked = null;
     const teeth = film.hasTeeth, checks = all.filter(toCheck).length, n = entries(film, all.filter(toCheck)).length;
@@ -158,8 +162,8 @@ function render() {
   for (const b of document.querySelectorAll("[data-kind]")) { b.setAttribute("aria-pressed", String((b.dataset.kind === "panoramic") === film.plan.panoramic)); b.disabled = !!film.reading; }
   $("#films").hidden = S.films.length < 2;
   for (const f of S.films) {
-    const n = f.found ? f.teeth ? teethIn(passing(f).filter(toCheck)) : entries(f, passing(f).filter(toCheck)).length : 0, state = f.failed ? "couldn't be read" : f.found ? `${n} to check` : "not read yet";
-    f.tab.setAttribute("aria-current", String(f === film)); f.tab.setAttribute("aria-label", `${f.name}, ${state}`); f.tab.classList.toggle("failed", !!f.failed); f.badge.textContent = f.failed ? "!" : f.found ? n : "…"; f.badge.hidden = f.found && !n;
+    const n = f.found ? f.teeth ? teethIn(passing(f).filter(toCheck)) : entries(f, passing(f).filter(toCheck)).length : 0, state = f.failed ? "couldn't be read" : f.ask ? "which kind is it?" : f.found ? `${n} to check` : "not read yet";
+    f.tab.setAttribute("aria-current", String(f === film)); f.tab.setAttribute("aria-label", `${f.name}, ${state}`); f.tab.classList.toggle("failed", !!f.failed); f.badge.textContent = f.failed ? "!" : f.ask ? "?" : f.found ? n : "…"; f.badge.hidden = f.found && !n;
   }
   view.draw();
 }
@@ -170,30 +174,30 @@ function resetView() { S.level = 0.5; S.width = 1; $("#contrast").value = 50; vi
 // One film at a time. A failure ends the worker, so the next film starts with a fresh one.
 function read(film) {
   return new Promise((resolve) => {
-    const worker = S.worker ||= new Worker("./worker.js?v=20270101c", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
+    const worker = S.worker ||= new Worker("./worker.js?v=20270101d", { type: "module" }), say = (text, value) => { film.progress = [text, value]; if (S.current === film) render(); };
     const fail = (message) => { film.failed = `${message[0].toUpperCase()}${message.slice(1)}.`; film.reading = false; worker.terminate(); if (S.worker === worker) S.worker = null; render(); resolve(); };
-    film.failed = null; film.reading = true; say("Starting…");
+    film.failed = null; film.ask = false; film.reading = true; say("Starting…");
     worker.onerror = (event) => { event.preventDefault(); fail(event.message || "the reader stopped"); };
     worker.onmessage = ({ data }) => {
       if (data.phase === "download") say(`Downloading the model, ${Math.round(data.share * data.bytes / 1e6)} of ${Math.round(data.bytes / 1e6)} MB`, data.share);
       if (data.phase === "run") say("", data.share);
       if (data.phase === "error") fail(data.message);
+      if (data.phase === "ask") { film.ask = true; film.reading = false; render(); resolve(); } // its shape and its teeth don't fit together
       if (data.phase === "done") {
-        const { maps, found, teeth, provider } = data; Object.assign(film, { maps, teeth, provider, reading: false });
+        const { maps, found, teeth, plan, size, provider } = data; Object.assign(film, { maps, teeth, plan, size, provider, reading: false });
         const [l, t, r, b] = film.inner; let covered = 0; for (const v of maps.tooth) if (v > 127) covered++; film.hasTeeth = !!teeth?.length || covered > (r - l) * (b - t) * 0.01;
         for (const f of found) f.path = shape(f);
         film.found = found; render(); resolve();
       }
     };
-    worker.postMessage({ image: film.image, width: film.width, height: film.height, ...film.plan, gpu: new URLSearchParams(location.search).get("gpu") !== "off" });
+    worker.postMessage({ image: film.image, width: film.width, height: film.height, inner: film.inner, panoramic: film.plan.panoramic, sure: film.sure, gpu: new URLSearchParams(location.search).get("gpu") !== "off" });
   });
 }
 function thumbnail(film) {
   const tab = document.createElement("button"), canvas = document.createElement("canvas"), badge = document.createElement("b"); canvas.height = 152; canvas.width = Math.round(152 * film.width / film.height);
   canvas.getContext("2d").drawImage(picture(film), 0, 0, canvas.width, canvas.height); tab.append(canvas, badge); tab.onclick = () => select(film); film.tab = tab; film.badge = badge; $("#films").append(tab);
 }
-let opening = 0, kindFile = null;
-const kindWeights = () => kindFile ||= fetch("./kind.bin?v=20270101c").then((response) => { if (!response.ok) throw new Error("part of the page didn't download; reload it"); return response.arrayBuffer(); }).then(halfFloats).catch((error) => { kindFile = null; throw error; });
+let opening = 0;
 async function openFiles(files) {
   status(); opening++; let first = null;
   for (const file of files || []) {
@@ -204,9 +208,7 @@ async function openFiles(files) {
       if (full.width < 200 || full.height < 200 || full.width * full.height > 6e7) throw new Error("the image is too small or too large");
       // Phone photos have far more pixels than any X-ray; more than this only costs time.
       const { image, width, height } = preshrink(normalise(full.gray), full.width, full.height, Math.max(full.width, full.height) > 4800 ? 0.5 : 1);
-      const look = lookAt(image, width, height, await kindWeights()), panoramic = full.panoramic ?? look.panoramic, inner = content(image, width, height), [l, t, r, b] = inner;
-      if (r - l < width || b - t < height) look.size[1] = lookAt(cut(image, width, inner), r - l, b - t, await kindWeights()).size[1];
-      const film = { name: file.name, width, height, image, look, inner, plan: readingPlan(width, height, panoramic, look.size[+panoramic], inner) }; S.films.push(film);
+      const inner = content(image, width, height), film = { name: file.name, width, height, image, inner, plan: { panoramic: full.panoramic ?? isPanoramic(inner) }, sure: full.panoramic !== undefined }; S.films.push(film);
       $("#drop").hidden = true; $("#workspace").hidden = $("#open").hidden = false; thumbnail(film);
       if (!first) select(first = film);
       S.queue = S.queue.then(() => read(film));
@@ -232,9 +234,11 @@ addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.bo
 addEventListener("drop", (event) => { event.preventDefault(); document.body.classList.remove("dragging"); openFiles([...event.dataTransfer.files]); });
 for (const b of document.querySelectorAll("[data-example]")) b.onclick = () => { $("#showcase").dataset.show = b.dataset.example; for (const o of document.querySelectorAll("[data-example]")) o.setAttribute("aria-pressed", String(o === b)); };
 $("#sensitivity").oninput = render;
-function reread(film) { Object.assign(film, { found: null, teeth: null, failed: null, progress: null, teethPath: null }); S.picked = null; render(); S.queue = S.queue.then(() => film.found || read(film)); }
+function reread(film) { Object.assign(film, { ask: false, found: null, teeth: null, failed: null, progress: null, teethPath: null }); S.picked = null; render(); S.queue = S.queue.then(() => film.found || read(film)); }
 $("#retry").onclick = () => reread(S.current);
-for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { const film = S.current, panoramic = b.dataset.kind === "panoramic"; if (film.plan.panoramic === panoramic) return; film.plan = readingPlan(film.width, film.height, panoramic, film.look.size[+panoramic], film.inner); reread(film); };
+const readAs = (panoramic) => { const film = S.current; if (film.plan.panoramic === panoramic && !film.ask) return; film.plan = { panoramic }; film.sure = true; reread(film); };
+for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => readAs(b.dataset.kind === "panoramic");
+for (const b of document.querySelectorAll("[data-read-as]")) b.onclick = () => readAs(b.dataset.readAs === "panoramic");
 $("#contrast").oninput = () => { S.width = 4 ** ((50 - $("#contrast").value) / 50); show(); };
 $("#show-teeth").onchange = $("#show-numbers").onchange = () => { S.clean = false; render(); }; $("#hide").onclick = () => { S.clean = !S.clean; render(); }; $("#invert").onchange = () => { show(); render(); };
 $("#reset").onclick = () => { resetView(); pick(null); }; $("#status").onclick = () => status();

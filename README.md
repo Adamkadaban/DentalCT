@@ -47,21 +47,21 @@ including crops and screenshots, and shows:
 
 How it did on X-rays it never saw in training, checked against dentists' labels:
 
-- **Bitewings.** At one clinic it found 34 of 56 cavities between teeth that reached the dentin and 21 of 96 that were only
-  in the enamel, and wrongly marked 4 of 217 healthy surfaces. On films from Dutch practices it found 246 of 400 cavities
+- **Bitewings.** At one clinic it found 34 of 56 cavities between teeth that reached the dentin and 22 of 96 that were only
+  in the enamel, and wrongly marked 4 of 217 healthy surfaces. On films from Dutch practices it found 243 of 400 cavities
   beside fillings.
-- **Periapicals.** Found 34 of 55 cavities at one clinic and 233 of 274 at others. Fewer than half of those marks were
+- **Periapicals.** Found 36 of 55 cavities at one clinic and 229 of 274 at others. About 4 in 10 of those marks were
   right. Found 383 of 394 root canal fillings and 214 of 228 fillings and crowns.
-- **Root tips, on periapicals.** At one clinic it marked 199 of 246 films with a lesion and 3 of 239 healthy ones.
-  Elsewhere it found 87 of 144 lesions, and 6 in 7 of those marks were right.
-- **Pictures of a single tooth.** Marked 114 of 120 with a cavity and 34 of 289 healthy ones.
-- **Panoramics.** Found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 84% of impacted teeth
+- **Root tips, on periapicals.** At one clinic it marked 203 of 246 films with a lesion and 1 of 239 healthy ones.
+  Elsewhere it found 90 of 144 lesions, and 5 in 6 of those marks were right.
+- **Pictures of a single tooth.** Marked 116 of 120 with a cavity and 42 of 289 healthy ones.
+- **Panoramics.** Found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 85% of impacted teeth
   and 79% of leftover roots. About 9 in 10 marks on crowns, 8 in 10 on fillings, root canal fillings and impacted teeth, and
   7 in 10 on leftover roots were right.
-- **Cavities and root tips, on panoramics.** Found 254 of 421 cavities, but only 313 of 1,306 in a set that counts far more
+- **Cavities and root tips, on panoramics.** Found 254 of 421 cavities, but only 314 of 1,306 in a set that counts far more
   teeth as decayed. About 7 in 10 of those marks were right. Found 107 of 190 dark areas at root tips, and half of those
   marks were right.
-- **Tooth numbers, on panoramics.** Right for 1,670 of 1,782 teeth.
+- **Tooth numbers, on panoramics.** Right for 1,689 of 1,782 teeth.
 
 ## How far to trust it
 

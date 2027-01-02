@@ -84,13 +84,24 @@ export function normalise(gray) {
 }
 
 // The models learned from teeth at one size: a whole small film 1400 px long, a whole panoramic 3480 px wide
-// (WIDTH and PANORAMIC_WIDTH in tools/xray/data.py). size: how long this picture is, in whole films. Of a
-// whole panoramic, only the band holding the teeth is read, and its size is that of the part inside its margins. Returns {panoramic, factor, area: [x0, y0, x1, y1]}.
+// (WIDTH and PANORAMIC_WIDTH in tools/xray/data.py). size: how long the part inside the margins is, in whole films.
+// Only that part is read, and of a whole panoramic only the band holding the teeth. Returns {panoramic, films (the
+// size it is read at), factor, area: [x0, y0, x1, y1]}.
 export function readingPlan(width, height, panoramic, size = 1, [left, top, right, bottom] = [0, 0, width, height]) {
-  const framed = panoramic && (right - left < width || bottom - top < height), long = framed ? Math.max(right - left, bottom - top) : Math.max(width, height), films = Math.abs(Math.log2(size)) < (framed ? FRAMED : SURE) ? 1 : Math.min(2.5, Math.max(0.2, size));
-  if (panoramic && films > 0.8) return { panoramic, factor: 3480 * films / long, area: [0.152, 0.22, 0.848, 0.88].map((f, i) => Math.round(i % 2 ? top + f * (bottom - top) : left + f * (right - left))) };
-  return { panoramic, factor: (panoramic ? 3480 : 1400) * films / long, area: [0, 0, width, height] };
+  const films = Math.abs(Math.log2(size)) < SURE ? 1 : Math.min(2.5, Math.max(0.2, size)), factor = (panoramic ? 3480 : 1400) * films / Math.max(right - left, bottom - top);
+  const area = panoramic && films > 0.8 ? [0.152, 0.22, 0.848, 0.88].map((f, i) => Math.round(i % 2 ? top + f * (bottom - top) : left + f * (right - left))) : [left, top, right, bottom];
+  return { panoramic, films, factor, area };
 }
+const SURE = 0.2; // a size within 15% of a whole film counts as one: the guess isn't more exact than that
+// How large the teeth are, from all the places the network looked at: each gives the size as a power of two and the
+// spread of its guess, as a power of e.
+export function sizeFrom(guesses) {
+  let sum = 0, weight = 0; for (const [power, spread] of guesses) { const w = Math.exp(-2 * Math.max(-5, Math.min(3, spread))); sum += power * w; weight += w; }
+  return 2 ** (sum / weight);
+}
+// Parts of panoramics can have the shape of a small film, and wide crops of small films that of a panoramic, but their
+// teeth then seem far too small or too large. On 840 whole and cropped films that was wrong twice.
+export const fits = (panoramic, size) => panoramic ? size > 0.3 : size < 1.5;
 // The part of a picture inside its empty margins: [x0, y0, x1, y1]. Some clinics export panoramics with wide
 // black ones, perhaps with an R and an L in them. Narrow ones don't count. Must match content() in tools/xray/data.py.
 export function content(image, width, height) {
@@ -102,44 +113,9 @@ export function content(image, width, height) {
   const pixel = (x, y) => image[y * width + x], part = [empty(width, height, pixel), empty(height, width, (y, x) => pixel(x, y)), width - empty(width, height, (x, y) => pixel(width - 1 - x, y)), height - empty(height, width, (y, x) => pixel(x, height - 1 - y))], [w, h] = [part[2] - part[0], part[3] - part[1]];
   return w > width * 0.3 && h > height * 0.3 && (w < width * 0.9 || h < height * 0.9) ? part : [0, 0, width, height];
 }
-export function cut(image, width, [x0, y0, x1, y1]) {
-  const out = new Uint8Array((x1 - x0) * (y1 - y0)); for (let y = y0; y < y1; y++) out.set(image.subarray(y * width + x0, y * width + x1), (y - y0) * (x1 - x0)); return out;
-}
-const SURE = 0.2, FRAMED = 0.5; // smaller differences than this (15%) are within the guess's own error, so the usual size stays. A panoramic with margins is nearly always a whole one, and there the guess is 14% off on average
-
-// What a picture shows, before it is read: screenshots and crops come in any shape and size.
-// image: normalised gray. weights: kind.bin, trained by tools/xray/kind.py.
-const SIDE = 192;
-export function kindInput(image, width, height) {
-  const long = Math.max(width, height), W = Math.max(1, Math.round(SIDE * width / long)), H = Math.max(1, Math.round(SIDE * height / long)), out = new Float32Array(2 * SIDE * SIDE);
-  const from = (n, i, size) => Math.floor(i * size / n), to = (n, i, size) => Math.max(from(n, i + 1, size), from(n, i, size) + 1); let sum = 0, square = 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const x0 = from(W, x, width), x1 = to(W, x, width), y0 = from(H, y, height), y1 = to(H, y, height); let total = 0;
-    for (let b = y0; b < y1; b++) for (let a = x0; a < x1; a++) total += image[b * width + a];
-    const v = total / ((x1 - x0) * (y1 - y0)); out[y * SIDE + x] = v; out[SIDE * SIDE + y * SIDE + x] = 1; sum += v; square += v * v;
-  }
-  const n = W * H, mean = sum / n, spread = Math.sqrt(Math.max(0, square / n - mean ** 2)) + 1e-3;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * SIDE + x] = (out[y * SIDE + x] - mean) / spread;
-  return out;
-}
-// Returns {panoramic, size: [as a small film, as a panoramic]}.
-export function lookAt(image, width, height, weights) {
-  let at = 0, map = kindInput(image, width, height), side = SIDE, from = 2;
-  for (const to of [12, 24, 36, 48, 72, 96]) {
-    const kernel = weights.subarray(at, at += to * from * 9), bias = weights.subarray(at, at += to), half = side >> 1, next = new Float32Array(to * half * half);
-    for (let c = 0; c < to; c++) for (let y = 0; y < half; y++) for (let x = 0; x < half; x++) {
-      let v = bias[c]; const left = x ? 0 : 1, top = y ? 0 : 1;
-      for (let k = 0; k < from; k++) for (let j = top; j < 3; j++) for (let i = left; i < 3; i++) v += kernel[((c * from + k) * 3 + j) * 3 + i] * map[(k * side + 2 * y + j - 1) * side + 2 * x + i - 1];
-      next[(c * half + y) * half + x] = v > 0 ? v : 0;
-    }
-    map = next; side = half; from = to;
-  }
-  const n = side * side, features = new Float32Array(2 * from), row = weights.subarray(at, at += 6 * from), bias = weights.subarray(at);
-  for (let c = 0; c < from; c++) for (let p = c * n; p < (c + 1) * n; p++) { features[c] += map[p] / n; features[from + c] = Math.max(features[from + c], map[p]); }
-  const [score, small, wide] = [0, 1, 2].map((o) => features.reduce((sum, f, i) => sum + f * row[o * 2 * from + i], bias[o])); return { panoramic: score > 0, score, size: [2 ** small, 2 ** wide] };
-}
-// 16-bit floats, which not every browser reads by itself.
-export const halfFloats = (buffer) => Float32Array.from(new Uint16Array(buffer), (h) => { const e = h >> 10 & 31, m = h & 1023; return (h & 0x8000 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + m / 1024) : 2 ** -14 * m / 1024); });
+// Panoramics are far wider than they are high. A few small films are nearly as wide, but have far fewer pixels.
+// box: the picture inside its margins, from content(). The page has buttons for when this is wrong.
+export const isPanoramic = ([left, top, right, bottom]) => { const wide = right - left, shape = wide / (bottom - top); return shape > 1.7 || (shape > 1.5 && wide >= 1500); };
 
 // Halves an image by averaging 2x2 blocks until `factor` is above one half, so that shrinking a
 // large scan averages its noise away instead of sampling it.

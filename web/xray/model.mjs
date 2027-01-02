@@ -1,9 +1,8 @@
-// The bundled X-ray models: one for bitewings and periapicals, one for panoramics. Settings and scores
-// come from tools/xray/evaluate.py; see ../models/NOTICE.md.
+// The bundled X-ray models: one for bitewings and periapicals, one for panoramics. Each X-ray is read by one of
+// them only. Settings and scores come from tools/xray/evaluate.py; see ../models/NOTICE.md.
 export const MODEL = {
-  small: { url: "./small.onnx", sha256: "357483eb0c25dba0c903bf324be0d5c41603d3946080854a3460c451909cb2e1", bytes: 44401469, tile: 640, channels: 7 },
-  panoramic: { url: "./panoramic.onnx", sha256: "05de902fc3342d38f2b1a724a5502f774a4ddb28328bf736ec82d4aefe642a97", bytes: 44387502, tile: 512, channels: 9 },
-  numbers: { url: "./numbers.onnx", sha256: "f48b25e027d0e3057acf3294c38f7f1f6cdb9f958d1d90c675bceb9dd19364fc", bytes: 14088674 }, // which tooth is which, on panoramics
+  small: { url: "./small.onnx", sha256: "b83646f7ce059dbaa6d59493384cada4289ebb9d92ffbc883c241a870f1fba3f", bytes: 44564747, tile: 640, channels: 7 },
+  panoramic: { url: "./panoramic.onnx", sha256: "88d972d27f74ea50425f2107f19fc72e28b20109f7f701c7ff43015a9a28691f", bytes: 48681250, tile: 512, channels: 9 },
   mean: 0.45, std: 0.25,
   // In output order. A model with fewer channels has the first ones.
   maps: ["caries", "tooth", "filling", "crown", "root_filling", "implant", "lesion", "impacted", "stump"],
@@ -28,11 +27,11 @@ export const MODEL = {
   strength: (peak) => peak >= 0.7 ? "Strong" : peak >= 0.55 ? "Medium" : peak >= 0.35 ? "Weak" : "Very weak",
   quality: [
     "Tested on X-rays the models never saw in training, against dentists’ labels.",
-    "Bitewings: at one clinic it found 34 of 56 cavities between teeth that reached the dentin and 21 of 96 that were only in the enamel. It wrongly marked 4 of 217 healthy surfaces. On films from Dutch practices it found 246 of 400 cavities beside fillings.",
-    "Periapicals: found 34 of 55 cavities at one clinic and 233 of 274 at others. Fewer than half of those marks were right. Found 383 of 394 root canal fillings, and 214 of 228 fillings and crowns.",
-    "Dark areas at root tips, on periapicals: at one clinic it marked 199 of 246 films with a lesion and 3 of 239 healthy ones. Elsewhere it found 87 of 144 lesions, and 6 in 7 of those marks were right.",
-    "Pictures of a single tooth: marked 114 of 120 with a cavity and 34 of 289 healthy ones.",
-    "Panoramics: found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 84% of impacted teeth and 79% of leftover roots. About 9 in 10 marks on crowns, 8 in 10 on fillings, root canal fillings and impacted teeth, and 7 in 10 on leftover roots were right. 1,670 of 1,782 teeth got the right number.",
-    "Cavities on panoramics: found 254 of 421, but only 313 of 1,306 in a set that counts far more teeth as decayed. About 7 in 10 marks were right. Dark areas at root tips: found 107 of 190, and half of the marks were right.",
+    "Bitewings: at one clinic it found 34 of 56 cavities between teeth that reached the dentin and 22 of 96 that were only in the enamel. It wrongly marked 4 of 217 healthy surfaces. On films from Dutch practices it found 243 of 400 cavities beside fillings.",
+    "Periapicals: found 36 of 55 cavities at one clinic and 229 of 274 at others. About 4 in 10 of those marks were right. Found 383 of 394 root canal fillings, and 214 of 228 fillings and crowns.",
+    "Dark areas at root tips, on periapicals: at one clinic it marked 203 of 246 films with a lesion and 1 of 239 healthy ones. Elsewhere it found 90 of 144 lesions, and 5 in 6 of those marks were right.",
+    "Pictures of a single tooth: marked 116 of 120 with a cavity and 42 of 289 healthy ones.",
+    "Panoramics: found 85% of fillings, 90% of crowns, 88% of root canal fillings, 15 of 16 implants, 85% of impacted teeth and 79% of leftover roots. About 9 in 10 marks on crowns, 8 in 10 on fillings, root canal fillings and impacted teeth, and 7 in 10 on leftover roots were right. 1,689 of 1,782 teeth got the right number.",
+    "Cavities on panoramics: found 254 of 421, but only 314 of 1,306 in a set that counts far more teeth as decayed. About 7 in 10 marks were right. Dark areas at root tips: found 107 of 190, and half of the marks were right.",
   ],
 };
